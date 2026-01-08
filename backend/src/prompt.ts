@@ -269,8 +269,8 @@ I will give you a list of classes each with their start time, end time, location
 The input may not perfectly align with this structure. I want you to try your best and process 
 the input and output them in the specified format. Do not deviate from
 this format. Do not output anything else. Even if the input is unclear or missing certain properties
-or contains extra properties, adhere to this output format and use null for missing properties. Below
-is the format. The actual input is followed by the word "INPUT" below.
+or contains extra properties, adhere to this output format and use null for missing properties. Return a JSON object with this shape.
+Below is the format. The actual input is followed by the word "INPUT" below.
 
 OUTPUT
 [
@@ -298,6 +298,32 @@ OUTPUT
 ]
 
 INPUT
+`;
+
+export const GET_SCHEDULE_PROMPT_NEW = `
+Extract class meetings from the INPUT and return JSON only.
+
+Return a JSON object exactly in this shape:
+{
+  "schedule": [
+    {
+      "title": string|null,
+      "start": string|null,   // e.g. "Monday 10:00 AM"
+      "end": string|null,     // e.g. "Monday 11:00 AM"
+      "instructors": string[]|null,
+      "location": string|null
+    }
+  ]
+}
+
+Rules:
+- Do not include any text outside the JSON object.
+- One item per meeting. If multiple days are listed, split into separate items (one per day).
+- Keep day names as Sunday..Saturday and time as h:mm AM/PM.
+- If a field is missing/unclear, use null (or [] only when instructors are explicitly none).
+- If a meeting has a start time but no end time, set end to exactly 1 hour after start (same day), formatted the same way.
+
+INPUT:
 `;
 
 export const USER_INPUT = `

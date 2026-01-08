@@ -3,11 +3,11 @@ import axios from "axios";
 import cors from "cors";
 import bodyParser from "body-parser";
 import dotenv from "dotenv";
-import OpenAI from "openai";
+import Groq from "groq-sdk";
 import {
-  GET_SCHEDULE_PROMPT,
+  GET_SCHEDULE_PROMPT_NEW,
   USER_INPUT,
-  GET_SCHEDULE_PROMPT_SHORT,
+  GET_SCHEDULE_PROMPT,
   RESPONSEGPT40,
 } from "./prompt";
 import { usageLimitMiddleware } from "./middleware/usageLimit";
@@ -20,9 +20,11 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 5000;
 
-// Toggle between real OpenAI API and mock data
-const USE_REAL_API =
-  process.env.OPENAI_API_KEY && process.env.USE_OPENAI === "true";
+const USE_GROQ = !!process.env.GROQ_API_KEY && process.env.USE_GROQ === "true";
+
+const groq = new Groq({
+  apiKey: process.env.GROQ_API_KEY,
+});
 
 app.use(
   cors({
@@ -36,10 +38,6 @@ app.use(bodyParser.json());
 // Add usage routes
 app.use("/api/usage", usageRoutes);
 app.use("/api/comments", commentRoutes);
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
 
 // Health check endpoint
 app.get("/api/health", (req: Request, res: Response) => {
@@ -60,36 +58,36 @@ app.post(
       console.log("reached");
 
       const userInput = prompt && prompt.trim() ? prompt : USER_INPUT;
-      const fullPrompt = GET_SCHEDULE_PROMPT + userInput;
+      const fullPrompt = GET_SCHEDULE_PROMPT_NEW + userInput;
 
       let scheduleData;
-      console.log(USE_REAL_API);
-      if (USE_REAL_API) {
-        try {
-          const response = await openai.chat.completions.create({
-            model: "gpt-4",
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are a helpful assistant that converts text into structured schedule data. Always return valid JSON only.",
-              },
-              { role: "user", content: fullPrompt },
-            ],
-            max_tokens: 1000,
-            temperature: 0.3,
-          });
-
-          const content = response.choices[0].message.content || "[]";
-          scheduleData = JSON.parse(content);
-        } catch (apiError) {
-          console.error("OpenAI API error:", apiError);
-          scheduleData = JSON.parse(RESPONSEGPT40);
+      console.log("this is the prompt of user", userInput);
+      if (USE_GROQ) {
+        const fullPrompt = GET_SCHEDULE_PROMPT_NEW + userInput;
+        console.log("fullPrompt", fullPrompt);
+        const response = await groq.chat.completions.create({
+          model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+          messages: [{ role: "user", content: fullPrompt }],
+          temperature: 1,
+          max_completion_tokens: 8192,
+          top_p: 1,
+          reasoning_effort: "medium",
+          stream: true,
+          stop: null,
+        });
+        console.log(response);
+        let content = "";
+        for await (const chunk of response) {
+          content += chunk.choices?.[0]?.delta?.content ?? "";
         }
+
+        // now parse after stream finishes
+        const parsed = JSON.parse(content);
+
+        scheduleData = Array.isArray(parsed) ? parsed : parsed.schedule ?? [];
       } else {
         scheduleData = JSON.parse(RESPONSEGPT40);
       }
-
       const mutatedData = scheduleData.map((classItem: any) => ({
         title: `${classItem.title}`,
         instructors: `${classItem.instructors?.join(", ")}`,
@@ -97,7 +95,7 @@ app.post(
         start: classItem.start,
         end: classItem.end,
       }));
-
+      console.log("mutatedData", mutatedData);
       res.json({
         schedule: mutatedData,
         usage: {
@@ -117,7 +115,7 @@ app.post(
         );
       }
 
-      res.status(500).json({ error: "Error fetching data from OpenAI" });
+      res.status(500).json({ error: "Error fetching data from provider" });
     }
   }
 );
