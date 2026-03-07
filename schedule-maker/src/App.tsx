@@ -20,6 +20,15 @@ function App() {
           ".rbc-time-header .rbc-allday-cell": {
             display: "none !important",
           },
+          ".rbc-time-header-content .rbc-row": {
+            minHeight: "34px",
+          },
+          ".rbc-time-header .rbc-header": {
+            paddingTop: "6px",
+            paddingBottom: "8px",
+            lineHeight: 1.2,
+            overflow: "visible",
+          },
 
           // /* ✅ keep 30-min grid but DON'T make calendar taller */
           // "#schedule-export-root .rbc-timeslot-group": {

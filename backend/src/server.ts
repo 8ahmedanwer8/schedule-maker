@@ -20,11 +20,14 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 5000;
 
-const USE_GROQ = !!process.env.GROQ_API_KEY && process.env.USE_GROQ === "true";
+function isEnvTrue(value?: string): boolean {
+  return ["1", "true", "yes", "on"].includes((value ?? "").toLowerCase());
+}
 
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-});
+const USE_SAMPLE_RESPONSE = isEnvTrue(process.env.USE_SAMPLE_RESPONSE);
+const USE_GROQ = !USE_SAMPLE_RESPONSE && isEnvTrue(process.env.USE_GROQ);
+const groqApiKey = process.env.GROQ_API_KEY;
+const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
 
 app.use(
   cors({
@@ -45,6 +48,11 @@ app.get("/api/health", (req: Request, res: Response) => {
     status: "healthy",
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || "development",
+    mode: USE_SAMPLE_RESPONSE
+      ? "sample"
+      : USE_GROQ
+      ? "groq"
+      : "unconfigured",
   });
 });
 
@@ -62,7 +70,16 @@ app.post(
 
       let scheduleData;
       console.log("this is the prompt of user", userInput);
-      if (USE_GROQ) {
+      if (USE_SAMPLE_RESPONSE) {
+        scheduleData = JSON.parse(RESPONSEGPT40);
+      } else if (USE_GROQ) {
+        if (!groq) {
+          return res.status(500).json({
+            error:
+              "GROQ_API_KEY is missing. Set USE_SAMPLE_RESPONSE=true for sample mode.",
+          });
+        }
+
         const fullPrompt = GET_SCHEDULE_PROMPT_NEW + userInput;
         console.log("fullPrompt", fullPrompt);
         const response = await groq.chat.completions.create({
@@ -86,7 +103,10 @@ app.post(
 
         scheduleData = Array.isArray(parsed) ? parsed : parsed.schedule ?? [];
       } else {
-        scheduleData = JSON.parse(RESPONSEGPT40);
+        return res.status(500).json({
+          error:
+            "No backend mode enabled. Set USE_SAMPLE_RESPONSE=true, or USE_GROQ=true with GROQ_API_KEY.",
+        });
       }
       const mutatedData = scheduleData.map((classItem: any) => ({
         title: `${classItem.title}`,
