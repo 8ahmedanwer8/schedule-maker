@@ -8,5 +8,16 @@ out/
 .DS_Store
 *.log
 
+# Compiled TypeScript output that pollutes src/ if tsconfig loses its outDir
+backend/src/**/*.js
+
+# Runtime data
+backend/data/
+
+# Local tooling / generated artifacts
+.continue/
+combined_files.txt
+all_code.txt
+
 # Monorepo ignores
 node_modules/
