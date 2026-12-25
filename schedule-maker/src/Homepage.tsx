@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React from "react";
 import {
   Box,
   Input,
@@ -13,14 +13,21 @@ import {
   ModalBody,
   ModalCloseButton,
   FormControl,
-  Stack,
   FormLabel,
+  Stack,
   useDisclosure,
   HStack,
   Alert,
   chakra,
   AlertIcon,
   Text,
+  Select,
+  Badge,
+  Collapse,
+  Checkbox,
+  useToast,
+  SimpleGrid,
+  Flex,
 } from "@chakra-ui/react";
 import moment from "moment";
 import withDragAndDrop from "react-big-calendar/lib/addons/dragAndDrop";
@@ -28,7 +35,6 @@ import "react-big-calendar/lib/addons/dragAndDrop/styles.css";
 import html2canvas from "html2canvas";
 import "react-big-calendar/lib/css/react-big-calendar.css";
 import type { View } from "react-big-calendar";
-import { Text as CText } from "@chakra-ui/react";
 import useGenerateSchedule, {
   CalendarEvent,
 } from "./hooks/useGenerateSchedule";
@@ -39,94 +45,207 @@ import {
   EventPropGetter,
 } from "react-big-calendar";
 
-import { fetchUsageStatus, reportAdCompleted, UsageStatus } from "./usageApi";
-import { ensureSessionId } from "./session";
 import CommentSection from "./components/CommentSection";
+import CampusRunLoader from "./components/CampusRunLoader";
+import {
+  BRAND,
+  COURSE_COLORS,
+  assignCourseColorId,
+  getCourseColorById,
+  normalizeCourseGroupKey,
+} from "./utils/colors";
+import { downloadScheduleIcs } from "./utils/icsExport";
 
 const TypedCalendar = Calendar<CalendarEvent>;
-
 const localizer: DateLocalizer = momentLocalizer(moment);
 const DragAndDropCalendar = withDragAndDrop<CalendarEvent>(TypedCalendar);
-interface Event {
-  title: string;
-  instructors: string[];
-  location: string;
-  start: Date;
-  end: Date;
-}
+
+const STORAGE_KEY = "classnap_schedule_v1";
+
+const DAYS_OF_WEEK = [
+  { label: "Sun", full: "Sunday", index: 0 },
+  { label: "Mon", full: "Monday", index: 1 },
+  { label: "Tue", full: "Tuesday", index: 2 },
+  { label: "Wed", full: "Wednesday", index: 3 },
+  { label: "Thu", full: "Thursday", index: 4 },
+  { label: "Fri", full: "Friday", index: 5 },
+  { label: "Sat", full: "Saturday", index: 6 },
+] as const;
+
+const dayIndex: Record<string, number> = {
+  Sunday: 0,
+  Monday: 1,
+  Tuesday: 2,
+  Wednesday: 3,
+  Thursday: 4,
+  Friday: 5,
+  Saturday: 6,
+};
+
+const indexToDayName = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
 
 const formats = {
   dayFormat: (date: Date) => moment(date).format("dddd"),
 };
 
+const uid = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+function startOfThisWeekSunday(): Date {
+  const d = new Date();
+  const sunday = new Date(d);
+  sunday.setDate(d.getDate() - d.getDay());
+  sunday.setHours(0, 0, 0, 0);
+  return sunday;
+}
+
+function makeDateInWeek(dayName: string, hhmm: string): Date {
+  const [hh, mm] = hhmm.split(":").map(Number);
+  const base = startOfThisWeekSunday();
+  const d = new Date(base);
+  d.setDate(base.getDate() + (dayIndex[dayName] ?? 1));
+  d.setHours(hh, mm, 0, 0);
+  return d;
+}
+
+function formatTimeInput(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function loadSavedEvents(): CalendarEvent[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item: any) => ({
+        id: String(item.id || uid()),
+        title: String(item.title || ""),
+        location: String(item.location || ""),
+        instructors: Array.isArray(item.instructors) ? item.instructors : [],
+        start: new Date(item.start),
+        end: new Date(item.end),
+        color:
+          typeof item.color === "string"
+            ? item.color
+            : assignCourseColorId(String(item.title || "")),
+      }))
+      .filter(
+        (e: CalendarEvent) =>
+          !isNaN(e.start.getTime()) && !isNaN(e.end.getTime())
+      );
+  } catch {
+    return [];
+  }
+}
+
 const HomePage: React.FC = () => {
+  const toast = useToast();
   const scheduleRef = React.useRef<HTMLDivElement>(null);
+
   const [inputText, setInputText] = React.useState<string>("");
-  const [isAddingNew, setIsAddingNew] = React.useState(false);
-  const [events, setEvents] = React.useState<CalendarEvent[]>([]);
-  const { generateSchedule, loading, error } = useGenerateSchedule();
-  const [usage, setUsage] = React.useState<UsageStatus | null>(null);
-  const [needsAdOpen, setNeedsAdOpen] = React.useState(false);
-  const [pendingPrompt, setPendingPrompt] = React.useState<string>("");
+  const [events, setEvents] = React.useState<CalendarEvent[]>(() =>
+    loadSavedEvents()
+  );
+  const [isPasteOpen, setIsPasteOpen] = React.useState<boolean>(
+    () => loadSavedEvents().length === 0
+  );
+  const { generateSchedule, loading, error, setError } = useGenerateSchedule();
   const [isDownloading, setIsDownloading] = React.useState(false);
 
+  // Modal state (Add / Edit)
+  const { isOpen, onOpen, onClose } = useDisclosure();
+  const [isAddingNew, setIsAddingNew] = React.useState(false);
+  const [editingEventId, setEditingEventId] = React.useState<string | null>(
+    null
+  );
+  const [editTitle, setEditTitle] = React.useState("");
+  const [editLocation, setEditLocation] = React.useState("");
+  const [editInstructors, setEditInstructors] = React.useState("");
+  const [editDay, setEditDay] = React.useState("Monday");
+  const [selectedDays, setSelectedDays] = React.useState<string[]>([
+    "Monday",
+    "Wednesday",
+  ]);
+  const [editStart, setEditStart] = React.useState("10:00");
+  const [editEnd, setEditEnd] = React.useState("11:15");
+  const [editColor, setEditColor] = React.useState<string>(COURSE_COLORS[0].id);
+  const [applyColorToCourse, setApplyColorToCourse] = React.useState(true);
+  const [modalError, setModalError] = React.useState<string | null>(null);
+
+  // Persist schedule to localStorage
   React.useEffect(() => {
-    (async () => {
-      await ensureSessionId();
-      const status = await fetchUsageStatus();
-      setUsage(status);
-    })().catch(() => {});
-  }, []);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [events]);
+
   const handleGenerate = async () => {
     const result = await generateSchedule(inputText);
 
     if (result.ok) {
       setEvents(result.events);
-
-      // refresh usage display (or set from result.usage if you want)
-      fetchUsageStatus()
-        .then(setUsage)
-        .catch(() => {});
-      return;
+      if (result.events.length > 0) {
+        setIsPasteOpen(false);
+      }
     }
-
-    if (result.needsAd) {
-      setPendingPrompt(inputText);
-      setNeedsAdOpen(true);
-      return;
-    }
-
-    // normal error already set in hook
   };
 
   const handleClearSchedule = () => {
     setEvents([]);
     setInputText("");
+    setIsPasteOpen(true);
+    setError(null);
   };
 
   const handleAddNew = () => {
     setIsAddingNew(true);
+    setEditingEventId(null);
     setEditTitle("");
     setEditLocation("");
     setEditInstructors("");
+    setSelectedDays(["Monday", "Wednesday"]);
+    setEditStart("10:00");
+    setEditEnd("11:15");
+    setEditColor(
+      COURSE_COLORS[events.length % COURSE_COLORS.length].id
+    );
+    setModalError(null);
     onOpen();
   };
+
   const handleLoadSample = () => {
     const sampleText = `Computer Science 101
-      Monday Wednesday Friday 10:00 AM - 11:30 AM
-      Room: Science Building 204
-      Instructor: Dr. Smith
+Monday Wednesday Friday 10:00 AM - 11:15 AM
+Room: Science Building 204
+Instructor: Dr. Smith
 
-      Math 150 - Calculus I
-      Tuesday Thursday 2:00 PM - 3:30 PM
-      Location: Math Hall 101
-      Prof. Johnson
+Math 150 - Calculus I
+Tuesday Thursday 2:00 PM - 3:30 PM
+Location: Math Hall 101
+Prof. Johnson
 
-      Physics Lab
-      Wednesday 3:00 PM - 6:00 PM
-      Lab Room B15
-      Dr. Wilson, TA: Sarah`;
+Physics Lab
+Wednesday 3:00 PM - 5:30 PM
+Lab Room B15
+Dr. Wilson, TA: Sarah`;
     setInputText(sampleText);
+    setIsPasteOpen(true);
   };
 
   const hasWeekendEvents = React.useMemo(() => {
@@ -135,19 +254,12 @@ const HomePage: React.FC = () => {
       return d === 0 || d === 6;
     });
   }, [events]);
-  const calendarView: View = hasWeekendEvents ? "week" : "work_week";
-  const visibleDays = React.useMemo(() => {
-    // Mon-Fri only if no weekend classes, else Sun-Sat
-    return hasWeekendEvents ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
-  }, [hasWeekendEvents]);
 
-  const WeekHeader = ({ date }: { date: Date }) => {
-    return (
-      <div style={{ fontWeight: 700 }}>
-        {moment(date).format("ddd")} {/* Mon Tue Wed... */}
-      </div>
-    );
-  };
+  const calendarView: View = hasWeekendEvents ? "week" : "work_week";
+
+  const WeekHeader = ({ date }: { date: Date }) => (
+    <div style={{ fontWeight: 700 }}>{moment(date).format("ddd")}</div>
+  );
 
   const floorToHour = (mins: number) => Math.floor(mins / 60) * 60;
   const ceilToHour = (mins: number) => Math.ceil(mins / 60) * 60;
@@ -158,7 +270,7 @@ const HomePage: React.FC = () => {
 
     if (events.length === 0) {
       min.setHours(8, 0, 0, 0);
-      max.setHours(22, 0, 0, 0);
+      max.setHours(18, 0, 0, 0);
       return [min, max];
     }
 
@@ -169,11 +281,11 @@ const HomePage: React.FC = () => {
       (e) => e.end.getHours() * 60 + e.end.getMinutes()
     );
 
-    const minM = floorToHour(Math.min(...startMins)); // always x:00
-    const maxM = ceilToHour(Math.max(...endMins)); // always x:00
+    const minM = Math.max(0, floorToHour(Math.min(...startMins)) - 60);
+    const maxM = Math.min(23 * 60 + 59, ceilToHour(Math.max(...endMins)) + 60);
 
     min.setHours(Math.floor(minM / 60), 0, 0, 0);
-    max.setHours(Math.floor(maxM / 60), 0, 0, 0);
+    max.setHours(Math.floor(maxM / 60), maxM % 60, 0, 0);
 
     return [min, max];
   }, [events]);
@@ -185,17 +297,13 @@ const HomePage: React.FC = () => {
       });
     });
 
-  const handleDownload = async () => {
-    if (!scheduleRef.current) return;
+  const handleDownloadPng = async () => {
+    if (!scheduleRef.current || events.length === 0) return;
 
     setIsDownloading(true);
-
-    // helper
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     try {
-      // Wait for layout + fonts so html2canvas captures correctly
-      // (fonts.ready exists in most modern browsers)
       // @ts-ignore
       if (document.fonts?.ready) {
         // @ts-ignore
@@ -203,33 +311,27 @@ const HomePage: React.FC = () => {
       }
       await nextPaint();
 
-      // Capture ONLY the calendar area
-      const exportRoot = scheduleRef.current; // this is #schedule-export-root
-      const calendarEl = exportRoot.querySelector(
+      const calendarEl = scheduleRef.current.querySelector(
         ".rbc-calendar"
-      ) as HTMLElement;
+      ) as HTMLElement | null;
       if (!calendarEl) return;
 
-      // Create an offscreen container
       const offscreen = document.createElement("div");
       offscreen.style.position = "fixed";
       offscreen.style.left = "-10000px";
       offscreen.style.top = "0";
-      offscreen.style.background = "white";
-      offscreen.style.padding = "16px";
+      offscreen.style.background = "#ffffff";
+      offscreen.style.padding = "20px";
 
-      // Match on-screen width so it looks the same
       const rect = calendarEl.getBoundingClientRect();
-      offscreen.style.width = `${Math.ceil(rect.width)}px`;
+      offscreen.style.width = `${Math.max(Math.ceil(rect.width), 960)}px`;
 
-      // Clone the calendar DOM
       const clone = calendarEl.cloneNode(true) as HTMLElement;
-      clone.style.background = "#fff";
-      // Add export-only CSS that removes scroll-cropping + unclamps text
+      clone.style.background = "#ffffff";
+      clone.style.height = "auto";
+
       const style = document.createElement("style");
       style.innerHTML = `
-
-          /* Force pure white backgrounds (prevents grey wash) */
         .rbc-calendar,
         .rbc-time-view,
         .rbc-time-content,
@@ -238,118 +340,105 @@ const HomePage: React.FC = () => {
         .rbc-time-header-content,
         .rbc-time-header-gutter,
         .rbc-timeslot-group {
-          background: #fff !important;
+          background: #ffffff !important;
         }
-
-        /* Make grid lines lighter (optional, helps the “grey” look) */
+        .rbc-time-header.rbc-overflowing {
+          margin-right: 0 !important;
+          border-right: none !important;
+        }
         .rbc-time-slot,
         .rbc-timeslot-group,
         .rbc-day-slot .rbc-time-slot {
-          border-color: rgba(0,0,0,0.08) !important;
+          border-color: rgba(34, 24, 28, 0.08) !important;
         }
-
-        /* Keep wrapping you already fixed */
         .rbc-event, .rbc-event-content {
           white-space: normal !important;
         }
-
         .rbc-calendar, .rbc-event, .rbc-event-content {
-          font-family: Arial, sans-serif !important;
+          font-family: Inter, Arial, sans-serif !important;
           line-height: 1.25 !important;
           box-sizing: border-box !important;
         }
-      // `;
+      `;
 
       offscreen.appendChild(style);
       offscreen.appendChild(clone);
       document.body.appendChild(offscreen);
 
-      // Force the internal time grid to expand to its full height in the clone
-      // const timeContent = offscreen.querySelector(
-      //   ".rbc-time-content"
-      // ) as HTMLElement | null;
-      // const timeView = offscreen.querySelector(
-      //   ".rbc-time-view"
-      // ) as HTMLElement | null;
-
-      // if (timeContent) {
-      //   // scrollHeight gives full content height (even if it would scroll)
-      //   timeContent.style.height = `${timeContent.scrollHeight}px`;
-      // }
-      // if (timeView) {
-      //   timeView.style.height = `${timeView.scrollHeight}px`;
-      // }
-
-      // Let the browser reflow after applying heights
       await nextPaint();
       await sleep(0);
 
-      const scale = 2; // fixed, consistent at any browser zoom
-      const canvas = await html2canvas(clone, {
+      const canvas = await html2canvas(offscreen, {
         backgroundColor: "#ffffff",
-        scale,
+        scale: 2,
         useCORS: true,
         logging: false,
-        width: clone.scrollWidth,
-        height: clone.scrollHeight,
-        windowWidth: clone.scrollWidth,
-        windowHeight: clone.scrollHeight,
+        width: offscreen.scrollWidth,
+        height: offscreen.scrollHeight,
+        windowWidth: offscreen.scrollWidth,
+        windowHeight: offscreen.scrollHeight,
         scrollX: 0,
         scrollY: 0,
       });
-      const dataUrl = canvas.toDataURL("image/png");
 
+      const dataUrl = canvas.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = dataUrl;
-      a.download = `schedule-${moment().format("YYYY-MM-DD_HHmm")}.png`;
+      a.download = `classnap-schedule-${moment().format("YYYY-MM-DD")}.png`;
       a.click();
 
       document.body.removeChild(offscreen);
     } catch (err) {
       console.error("Download failed:", err);
+      toast({
+        title: "Could not export PNG",
+        status: "error",
+        duration: 2500,
+      });
     } finally {
       setIsDownloading(false);
     }
   };
 
+  const handleExportIcs = () => {
+    if (events.length === 0) return;
+    downloadScheduleIcs(events);
+    toast({
+      title: "Calendar file downloaded",
+      description:
+        "Import classnap-schedule.ics into Google Calendar, Apple Calendar, or Outlook.",
+      status: "success",
+      duration: 3500,
+      isClosable: true,
+    });
+  };
+
   const eventPropGetter: EventPropGetter<CalendarEvent> = (event) => {
     const duration =
       (event.end.getTime() - event.start.getTime()) / (1000 * 60);
+    const palette = getCourseColorById(event.color);
 
     return {
       style: {
-        // overflow: "hidden",
-        padding: "2px 4px",
+        backgroundColor: palette.bg,
+        color: palette.text,
+        border: `1px solid ${palette.border}40`,
+        borderLeft: `4px solid ${palette.border}`,
+        padding: "3px 6px",
         fontSize: duration < 60 ? "10px" : "11px",
-        // lineHeight: 1.15,
         borderRadius: "6px",
       },
     };
   };
 
   const dayPropGetter = (date: Date) => {
-    if (!hasWeekendEvents) return {}; // work_week view: no weekends shown anyway
-
-    const d = date.getDay(); // 0=Sun, 6=Sat
+    if (!hasWeekendEvents) return {};
+    const d = date.getDay();
     const isWeekend = d === 0 || d === 6;
-
     return {
-      style: isWeekend ? { backgroundColor: "rgba(255, 193, 7, 0.12)" } : {},
+      style: isWeekend ? { backgroundColor: "#FDF7F8" } : {},
     };
   };
-
-  const { isOpen, onOpen, onClose } = useDisclosure();
-  const [editTitle, setEditTitle] = React.useState("");
-  const [editLocation, setEditLocation] = React.useState("");
-  const [editInstructors, setEditInstructors] = React.useState("");
-
-  const [editingEventId, setEditingEventId] = React.useState<string | null>(
-    null
-  );
-
-  const [newDay, setNewDay] = React.useState("Monday"); // Sunday..Saturday
-  const [newStart, setNewStart] = React.useState("10:00");
-  const [newEnd, setNewEnd] = React.useState("11:00");
 
   const handleEventSelect = (
     event: CalendarEvent,
@@ -359,84 +448,96 @@ const HomePage: React.FC = () => {
     setEditTitle(event.title);
     setEditLocation(event.location);
     setEditInstructors(event.instructors.join(", "));
+    setEditDay(indexToDayName[event.start.getDay()] ?? "Monday");
+    setEditStart(formatTimeInput(event.start));
+    setEditEnd(formatTimeInput(event.end));
+    setEditColor(event.color || assignCourseColorId(event.title));
+    setApplyColorToCourse(true);
     setIsAddingNew(false);
+    setModalError(null);
     onOpen();
   };
 
-  const startOfThisWeekSunday = () => {
-    const d = new Date();
-    const sunday = new Date(d);
-    sunday.setDate(d.getDate() - d.getDay());
-    sunday.setHours(0, 0, 0, 0);
-    return sunday;
+  const toggleDaySelection = (dayFull: string) => {
+    setSelectedDays((prev) =>
+      prev.includes(dayFull)
+        ? prev.filter((d) => d !== dayFull)
+        : [...prev, dayFull]
+    );
   };
 
-  const dayIndex: Record<string, number> = {
-    Sunday: 0,
-    Monday: 1,
-    Tuesday: 2,
-    Wednesday: 3,
-    Thursday: 4,
-    Friday: 5,
-    Saturday: 6,
-  };
+  const handleEventSave = () => {
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) {
+      setModalError("Please enter a class title.");
+      return;
+    }
 
-  const makeDateInWeek = (day: string, hhmm: string) => {
-    const [hh, mm] = hhmm.split(":").map(Number);
-    const base = startOfThisWeekSunday();
-    const d = new Date(base);
-    d.setDate(base.getDate() + (dayIndex[day] ?? 1));
-    d.setHours(hh, mm, 0, 0);
-    return d;
-  };
-  const start = makeDateInWeek(newDay, newStart);
-  const end = makeDateInWeek(newDay, newEnd);
+    const sampleStart = makeDateInWeek("Monday", editStart);
+    const sampleEnd = makeDateInWeek("Monday", editEnd);
+    if (sampleEnd <= sampleStart) {
+      setModalError("End time must be after start time.");
+      return;
+    }
 
-  const handleEventUpdate = () => {
+    const parsedInstructors = editInstructors
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     if (isAddingNew) {
-      const id =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      if (selectedDays.length === 0) {
+        setModalError("Select at least one day of the week.");
+        return;
+      }
 
-      const newEvent: CalendarEvent = {
-        id,
-        title: editTitle,
-        location: editLocation,
-        instructors: editInstructors
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        start: start,
-        end: end,
-      };
+      const newEvents: CalendarEvent[] = selectedDays.map((dayName) => ({
+        id: uid(),
+        title: trimmedTitle,
+        location: editLocation.trim(),
+        instructors: parsedInstructors,
+        start: makeDateInWeek(dayName, editStart),
+        end: makeDateInWeek(dayName, editEnd),
+        color: editColor,
+      }));
 
-      setEvents((prev) => [...prev, newEvent]);
+      setEvents((prev) => [...prev, ...newEvents]);
       onClose();
       return;
     }
 
     if (!editingEventId) return;
 
+    const currentEvent = events.find((e) => e.id === editingEventId);
+    const originalCourseKey = currentEvent
+      ? normalizeCourseGroupKey(currentEvent.title)
+      : "";
+
     setEvents((prev) =>
-      prev.map((e) =>
-        e.id === editingEventId
-          ? {
-              ...e,
-              title: editTitle,
-              location: editLocation,
-              instructors: editInstructors
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            }
-          : e
-      )
+      prev.map((e) => {
+        if (e.id === editingEventId) {
+          return {
+            ...e,
+            title: trimmedTitle,
+            location: editLocation.trim(),
+            instructors: parsedInstructors,
+            start: makeDateInWeek(editDay, editStart),
+            end: makeDateInWeek(editDay, editEnd),
+            color: editColor,
+          };
+        }
+        if (
+          applyColorToCourse &&
+          originalCourseKey &&
+          normalizeCourseGroupKey(e.title) === originalCourseKey
+        ) {
+          return { ...e, color: editColor };
+        }
+        return e;
+      })
     );
     onClose();
   };
-
-  const calendarDate = events[0]?.start ?? new Date();
 
   const handleEventDelete = () => {
     if (!editingEventId) return;
@@ -444,10 +545,9 @@ const HomePage: React.FC = () => {
     onClose();
   };
 
-  // Drag and Drop handlers
-  const handleEventDrop = ({ event, start, end, allDay }: any) => {
+  const handleEventDrop = ({ event, start, end }: any) => {
     setEvents((prev) =>
-      prev.map((e) => (e.id === event.id ? { ...e, start, end, allDay } : e))
+      prev.map((e) => (e.id === event.id ? { ...e, start, end } : e))
     );
   };
 
@@ -456,6 +556,8 @@ const HomePage: React.FC = () => {
       prev.map((e) => (e.id === event.id ? { ...e, start, end } : e))
     );
   };
+
+  const calendarDate = events[0]?.start ?? startOfThisWeekSunday();
 
   const CustomEvent = ({ event }: { event: CalendarEvent }) => {
     const durationMin = (event.end.getTime() - event.start.getTime()) / 60000;
@@ -470,364 +572,560 @@ const HomePage: React.FC = () => {
       showMeta && event.instructors?.length ? event.instructors.join(", ") : "",
     ].filter(Boolean);
 
-    const metaText = metaParts.join(" • ");
-
     return (
-      <Box cursor="pointer">
+      <Box cursor="pointer" height="100%">
         <Text
           fontSize="10px"
-          lineHeight="1.3"
-          title={[timeText, event.title, metaText].filter(Boolean).join(" • ")}
+          lineHeight="1.25"
+          fontWeight="700"
+          title={[timeText, event.title, metaParts.join(" • ")]
+            .filter(Boolean)
+            .join(" • ")}
         >
-          <chakra.span opacity={0.95}>{timeText} </chakra.span>
-          <chakra.strong style={{ fontWeight: 700 }}>
-            {event.title}
-          </chakra.strong>
-          {metaText ? (
-            <chakra.span style={{ opacity: 0.8 }}> • {metaText}</chakra.span>
-          ) : null}
+          {event.title}
         </Text>
+        <Text fontSize="10px" lineHeight="1.25" opacity={0.85}>
+          {timeText}
+        </Text>
+        {metaParts.length > 0 && (
+          <Text fontSize="9.5px" lineHeight="1.2" opacity={0.78} mt="1px">
+            {metaParts.join(" • ")}
+          </Text>
+        )}
       </Box>
     );
   };
-  // Interface for usage limit result
-  interface UsageLimitResult {
-    canProceed: boolean;
-    reason:
-      | "within_free_limit"
-      | "using_ad_credit"
-      | "need_to_watch_ad"
-      | "max_daily_exceeded"
-      | "user_not_found"
-      | "system_error";
-    remainingFree: number;
-    adCredits: number;
-    message?: string;
-  }
 
   return (
-    <Box
-      height="100vh"
-      display="flex"
-      flexDirection="column"
-      alignItems="center"
-      justifyContent="flex-start"
-      paddingTop="50px"
-    >
-      <Stack
-        direction={{ base: "column", md: "row" }}
-        spacing={3}
-        mb={4}
-        align="center"
-      >
-        <Button
-          onClick={handleDownload}
-          colorScheme="purple"
-          variant="outline"
-          size="sm"
-          isDisabled={events.length === 0}
-          isLoading={isDownloading}
-          loadingText="Generating..."
-          width={{ base: "100%", md: "auto" }}
-        >
-          📸 Download as Image
-        </Button>
-
-        <Text
-          fontSize={{ base: "lg", md: "xl" }}
-          fontWeight="bold"
-          color="gray.700"
-        >
-          🤖 AI Schedule Maker
-        </Text>
-      </Stack>
-
-      <Box width={{ base: "95%", md: "80%", lg: "70%", xl: "60%" }} px={4}>
-        <VStack width="100%" spacing={2}>
-          <Textarea
-            size={{ base: "md", md: "lg" }}
-            fontSize={{ base: "sm", md: "md" }}
-            placeholder="Enter your schedule text here (e.g., class schedules, course info, etc.)&#10;&#10;Try: 'Math class Monday 2PM-3PM in Room 101 with Dr. Smith'&#10;Or paste course registration data!"
-            width="100%"
-            bg="white"
-            boxShadow="sm"
-            borderRadius="md"
-            maxHeight={{ base: "160px", md: "200px" }}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-          />
-
-          <HStack width="100%" justifyContent="flex-end">
-            <Button size="sm" variant="ghost" onClick={handleLoadSample}>
-              Load Sample 📝
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setInputText("")}>
-              Clear ✖️
-            </Button>
-          </HStack>
-        </VStack>
-      </Box>
-      {error && (
-        <Alert status="error" borderRadius="md" mb={4}>
-          <AlertIcon />
-          {error}
-        </Alert>
-      )}
-
-      <Stack
-        direction={{ base: "column", md: "row" }}
-        spacing={3}
-        mt={2}
-        width="100%"
-        align={{ base: "stretch", md: "center" }}
-        justify="center"
-      >
-        <Button
-          onClick={handleGenerate}
-          isLoading={loading}
-          loadingText="Generating..."
-          colorScheme="blue"
-          size={{ base: "md", md: "lg" }}
-          isDisabled={!inputText.trim()}
-          width={{ base: "100%", md: "auto" }}
-        >
-          {events.length ? "Regenerate Schedule" : "Generate Schedule"}
-        </Button>
-
-        <Button
-          onClick={handleAddNew}
-          colorScheme="green"
-          size={{ base: "md", md: "lg" }}
-          isDisabled={events.length === 0}
-          width={{ base: "100%", md: "auto" }}
-        >
-          Add Event
-        </Button>
-
-        {events.length > 0 && (
-          <Button
-            onClick={handleClearSchedule}
-            colorScheme="red"
-            variant="outline"
-            size={{ base: "md", md: "lg" }}
-            width={{ base: "100%", md: "auto" }}
-          >
-            Clear All
-          </Button>
-        )}
-      </Stack>
-
-      <Box>
-        <Text fontSize="sm" color="green.600" fontWeight="medium">
-          {events.length > 0 && (
-            <Box textAlign="center" mt={3}>
-              <Text fontSize="sm" color="green.600" fontWeight="medium">
-                ✓ {events.length} events generated successfully!
-              </Text>
-              <Text fontSize="xs" color="gray.500" mt={1}>
-                Click any event to edit
-              </Text>
-            </Box>
-          )}
-        </Text>
-      </Box>
+    <Box minH="100vh" bg={BRAND.pageBg} color={BRAND.ink} pb={10}>
+      {/* Top Bar */}
       <Box
-        width="100%"
-        paddingX="4%"
-        mt={4}
-        ref={scheduleRef}
-        id="schedule-export-root"
+        as="header"
+        bg="white"
+        borderBottom={`1px solid ${BRAND.border}`}
+        px={{ base: 4, md: 8 }}
+        py={3}
+        className="no-print"
       >
+        <Flex
+          maxW="1280px"
+          mx="auto"
+          align={{ base: "flex-start", md: "center" }}
+          justify="space-between"
+          direction={{ base: "column", md: "row" }}
+          gap={3}
+        >
+          <HStack spacing={2.5} align="baseline">
+            <Text
+              fontSize="xl"
+              fontWeight="800"
+              letterSpacing="-0.02em"
+              color={BRAND.ink}
+            >
+              Classnap
+              <chakra.span color={BRAND.coral}>.</chakra.span>
+            </Text>
+            <Text
+              fontSize="xs"
+              color={BRAND.mutedInk}
+              display={{ base: "none", sm: "inline" }}
+            >
+              Free weekly college schedule maker
+            </Text>
+          </HStack>
+
+          <HStack spacing={2} wrap="wrap">
+            <Button
+              size="sm"
+              bg={BRAND.ink}
+              color="white"
+              _hover={{ bg: BRAND.burgundy }}
+              onClick={handleAddNew}
+            >
+              + Add Class
+            </Button>
+
+            <Button
+              size="sm"
+              variant="outline"
+              borderColor={BRAND.border}
+              color={BRAND.ink}
+              bg="white"
+              _hover={{ bg: BRAND.blush }}
+              onClick={handleDownloadPng}
+              isDisabled={events.length === 0}
+              isLoading={isDownloading}
+              loadingText="Saving..."
+            >
+              Download PNG
+            </Button>
+
+            <Button
+              size="sm"
+              variant="outline"
+              borderColor={BRAND.border}
+              color={BRAND.ink}
+              bg="white"
+              _hover={{ bg: BRAND.blush }}
+              onClick={handleExportIcs}
+              isDisabled={events.length === 0}
+            >
+              Export .ics
+            </Button>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              color={BRAND.mutedInk}
+              _hover={{ bg: BRAND.blush, color: BRAND.ink }}
+              onClick={() => window.print()}
+              isDisabled={events.length === 0}
+              display={{ base: "none", sm: "inline-flex" }}
+            >
+              Print
+            </Button>
+
+            {events.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                color={BRAND.crimson}
+                _hover={{ bg: "#FEECEC" }}
+                onClick={handleClearSchedule}
+              >
+                Clear
+              </Button>
+            )}
+          </HStack>
+        </Flex>
+      </Box>
+
+      {/* Main Content */}
+      <Box maxW="1280px" mx="auto" px={{ base: 3, md: 8 }} pt={5}>
+        {/* AI Paste Box */}
         <Box
-          width="100%"
-          overflowX="auto"
-          borderRadius="8px"
-          sx={{ WebkitOverflowScrolling: "touch" }}
-        ></Box>
-        <Box minW="1100px">
-          <DragAndDropCalendar
-            localizer={localizer}
-            date={calendarDate}
-            events={events}
-            onSelectEvent={handleEventSelect}
-            dayPropGetter={dayPropGetter}
-            startAccessor={(e) => e.start}
-            endAccessor={(e) => e.end}
-            resizable
-            onEventDrop={handleEventDrop}
-            onEventResize={handleEventResize}
-            toolbar={false}
-            style={{
-              width: "100%",
-              height: "600px",
-              borderRadius: "8px",
-              boxShadow: "0 2px 4px rgba(0,0,0,0.1)",
-            }}
-            defaultView={calendarView}
-            view={calendarView}
-            views={{ week: true, work_week: true }}
-            eventPropGetter={eventPropGetter}
-            step={60}
-            timeslots={1}
-            components={{
-              event: CustomEvent,
-              week: { header: WeekHeader as any },
-              work_week: { header: WeekHeader as any },
-            }}
-            formats={formats}
-            min={minTime}
-            max={maxTime}
-            scrollToTime={minTime}
-            dayLayoutAlgorithm="no-overlap"
-          />
+          bg="white"
+          border={`1px solid ${BRAND.border}`}
+          borderRadius="12px"
+          p={{ base: 3, md: 4 }}
+          mb={5}
+          boxShadow="0 1px 3px rgba(34, 24, 28, 0.04)"
+          className="no-print"
+        >
+          <Flex
+            justify="space-between"
+            align="center"
+            mb={isPasteOpen ? 3 : 0}
+            wrap="wrap"
+            gap={2}
+          >
+            <HStack spacing={2}>
+              <Text fontWeight="700" fontSize="sm" color={BRAND.ink}>
+                Paste your classes from your school portal
+              </Text>
+            </HStack>
+
+            {events.length > 0 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                color={BRAND.mutedInk}
+                onClick={() => setIsPasteOpen((v) => !v)}
+              >
+                {isPasteOpen ? "Hide input ▲" : "Paste new text ▼"}
+              </Button>
+            )}
+          </Flex>
+
+          <Collapse in={isPasteOpen} animateOpacity>
+            <VStack spacing={3} align="stretch">
+              <Textarea
+                size="sm"
+                fontSize="sm"
+                placeholder="Paste messy course registration text here — e.g. 'CS 101 Mon/Wed/Fri 10:00 AM - 11:15 AM, Science Hall 204, Dr. Smith'"
+                bg="#FCF9FA"
+                borderColor={BRAND.border}
+                _focus={{
+                  borderColor: BRAND.coral,
+                  boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  bg: "white",
+                }}
+                borderRadius="8px"
+                rows={4}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+              />
+
+              {error && (
+                <Alert status="error" borderRadius="8px" fontSize="sm" py={2}>
+                  <AlertIcon />
+                  {error}
+                </Alert>
+              )}
+
+              <Flex
+                justify="space-between"
+                align={{ base: "stretch", sm: "center" }}
+                direction={{ base: "column", sm: "row" }}
+                gap={2}
+              >
+                <HStack spacing={2}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    color={BRAND.mutedInk}
+                    _hover={{ bg: BRAND.blush, color: BRAND.ink }}
+                    onClick={handleLoadSample}
+                  >
+                    Load Sample
+                  </Button>
+                  {inputText && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      color={BRAND.mutedInk}
+                      onClick={() => setInputText("")}
+                    >
+                      Clear text
+                    </Button>
+                  )}
+                </HStack>
+
+                <Button
+                  onClick={handleGenerate}
+                  isLoading={loading}
+                  loadingText="Snapping schedule..."
+                  bg={BRAND.coral}
+                  color="white"
+                  _hover={{ bg: BRAND.coralHover }}
+                  _active={{ bg: BRAND.burgundy }}
+                  size="sm"
+                  px={6}
+                  fontWeight="700"
+                  isDisabled={!inputText.trim()}
+                >
+                  {events.length ? "Regenerate Schedule" : "Generate Schedule"}
+                </Button>
+              </Flex>
+            </VStack>
+          </Collapse>
+        </Box>
+
+        {/* Calendar Card */}
+        <Box
+          position="relative"
+          bg="white"
+          border={`1px solid ${BRAND.border}`}
+          borderRadius="12px"
+          p={{ base: 3, md: 4 }}
+          boxShadow="0 2px 8px rgba(34, 24, 28, 0.05)"
+        >
+          {loading && <CampusRunLoader />}
+          <Flex
+            justify="space-between"
+            align="center"
+            mb={3}
+            wrap="wrap"
+            gap={2}
+            className="no-print"
+          >
+            <HStack spacing={2}>
+              <Text fontWeight="700" fontSize="sm" color={BRAND.ink}>
+                Weekly Schedule
+              </Text>
+              {events.length > 0 && (
+                <Badge
+                  bg={BRAND.blush}
+                  color={BRAND.burgundy}
+                  borderRadius="full"
+                  px={2}
+                  fontSize="11px"
+                >
+                  {events.length} {events.length === 1 ? "block" : "blocks"}
+                </Badge>
+              )}
+            </HStack>
+
+            <Text fontSize="xs" color={BRAND.mutedInk}>
+              {events.length > 0
+                ? "Click any class to edit or recolor • Drag to move or resize"
+                : "Paste your classes above or click + Add Class to start"}
+            </Text>
+          </Flex>
+
+          <Box
+            ref={scheduleRef}
+            id="schedule-export-root"
+            width="100%"
+            overflowX="auto"
+            sx={{ WebkitOverflowScrolling: "touch" }}
+          >
+            <Box minW="760px">
+              <DragAndDropCalendar
+                localizer={localizer}
+                date={calendarDate}
+                events={events}
+                onSelectEvent={handleEventSelect}
+                dayPropGetter={dayPropGetter}
+                startAccessor={(e) => e.start}
+                endAccessor={(e) => e.end}
+                resizable
+                onEventDrop={handleEventDrop}
+                onEventResize={handleEventResize}
+                toolbar={false}
+                style={{
+                  width: "100%",
+                  height: "620px",
+                }}
+                defaultView={calendarView}
+                view={calendarView}
+                views={{ week: true, work_week: true }}
+                eventPropGetter={eventPropGetter}
+                step={60}
+                timeslots={1}
+                components={{
+                  event: CustomEvent,
+                  week: { header: WeekHeader as any },
+                  work_week: { header: WeekHeader as any },
+                }}
+                formats={formats}
+                min={minTime}
+                max={maxTime}
+                scrollToTime={minTime}
+                dayLayoutAlgorithm="no-overlap"
+              />
+            </Box>
+          </Box>
+        </Box>
+
+        {/* Feedback & Footer */}
+        <Box className="no-print">
+          <CommentSection />
+          <Text
+            textAlign="center"
+            py={5}
+            fontSize="xs"
+            color={BRAND.mutedInk}
+          >
+            © {new Date().getFullYear()} Classnap
+          </Text>
         </Box>
       </Box>
-      <CommentSection />
-      <Box py="20px" fontSize="14px">
-        Made by Ahmed
-      </Box>
 
-      <Modal isOpen={isOpen} onClose={onClose}>
+      {/* Add / Edit Class Modal */}
+      <Modal isOpen={isOpen} onClose={onClose} isCentered size="md">
         <ModalOverlay />
-        <ModalContent>
-          <ModalHeader>
-            {isAddingNew && (
-              <>
-                <FormControl>
-                  <FormLabel>Day</FormLabel>
-                  <select
-                    value={newDay}
-                    onChange={(e) => setNewDay(e.target.value)}
-                  >
-                    {[
-                      "Sunday",
-                      "Monday",
-                      "Tuesday",
-                      "Wednesday",
-                      "Thursday",
-                      "Friday",
-                      "Saturday",
-                    ].map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </FormControl>
-
-                <FormControl>
-                  <FormLabel>Start</FormLabel>
-                  <Input
-                    type="time"
-                    value={newStart}
-                    onChange={(e) => setNewStart(e.target.value)}
-                  />
-                </FormControl>
-
-                <FormControl>
-                  <FormLabel>End</FormLabel>
-                  <Input
-                    type="time"
-                    value={newEnd}
-                    onChange={(e) => setNewEnd(e.target.value)}
-                  />
-                </FormControl>
-              </>
-            )}
+        <ModalContent borderRadius="12px">
+          <ModalHeader color={BRAND.ink} pb={2}>
+            {isAddingNew ? "Add Class" : "Edit Class"}
           </ModalHeader>
           <ModalCloseButton />
           <ModalBody>
-            <VStack spacing={4}>
-              <FormControl>
-                <FormLabel>Title</FormLabel>
+            <VStack spacing={3.5} align="stretch">
+              {modalError && (
+                <Alert status="error" borderRadius="8px" fontSize="sm" py={2}>
+                  <AlertIcon />
+                  {modalError}
+                </Alert>
+              )}
+
+              <FormControl isRequired>
+                <FormLabel fontSize="sm" mb={1}>
+                  Class Title
+                </FormLabel>
                 <Input
+                  size="sm"
+                  borderRadius="8px"
+                  placeholder="e.g., CS 101 - Intro to CS"
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
                 />
               </FormControl>
+
+              {isAddingNew ? (
+                <FormControl isRequired>
+                  <FormLabel fontSize="sm" mb={1.5}>
+                    Days
+                  </FormLabel>
+                  <HStack spacing={1.5} wrap="wrap">
+                    {DAYS_OF_WEEK.map((d) => {
+                      const active = selectedDays.includes(d.full);
+                      return (
+                        <Button
+                          key={d.full}
+                          size="xs"
+                          px={2.5}
+                          py={3}
+                          borderRadius="6px"
+                          bg={active ? BRAND.coral : "#FCF9FA"}
+                          color={active ? "white" : BRAND.ink}
+                          border={`1px solid ${
+                            active ? BRAND.coral : BRAND.border
+                          }`}
+                          _hover={{
+                            bg: active ? BRAND.coralHover : BRAND.blush,
+                          }}
+                          onClick={() => toggleDaySelection(d.full)}
+                        >
+                          {d.label}
+                        </Button>
+                      );
+                    })}
+                  </HStack>
+                </FormControl>
+              ) : (
+                <FormControl>
+                  <FormLabel fontSize="sm" mb={1}>
+                    Day
+                  </FormLabel>
+                  <Select
+                    size="sm"
+                    borderRadius="8px"
+                    value={editDay}
+                    onChange={(e) => setEditDay(e.target.value)}
+                  >
+                    {DAYS_OF_WEEK.map((d) => (
+                      <option key={d.full} value={d.full}>
+                        {d.full}
+                      </option>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+
+              <SimpleGrid columns={2} spacing={3}>
+                <FormControl isRequired>
+                  <FormLabel fontSize="sm" mb={1}>
+                    Start Time
+                  </FormLabel>
+                  <Input
+                    size="sm"
+                    borderRadius="8px"
+                    type="time"
+                    value={editStart}
+                    onChange={(e) => setEditStart(e.target.value)}
+                  />
+                </FormControl>
+
+                <FormControl isRequired>
+                  <FormLabel fontSize="sm" mb={1}>
+                    End Time
+                  </FormLabel>
+                  <Input
+                    size="sm"
+                    borderRadius="8px"
+                    type="time"
+                    value={editEnd}
+                    onChange={(e) => setEditEnd(e.target.value)}
+                  />
+                </FormControl>
+              </SimpleGrid>
+
               <FormControl>
-                <FormLabel>Location</FormLabel>
+                <FormLabel fontSize="sm" mb={1}>
+                  Location / Room
+                </FormLabel>
                 <Input
+                  size="sm"
+                  borderRadius="8px"
+                  placeholder="e.g., Science Building 204"
                   value={editLocation}
                   onChange={(e) => setEditLocation(e.target.value)}
                 />
               </FormControl>
+
               <FormControl>
-                <FormLabel>Instructors (comma separated)</FormLabel>
+                <FormLabel fontSize="sm" mb={1}>
+                  Instructor(s)
+                </FormLabel>
                 <Input
+                  size="sm"
+                  borderRadius="8px"
                   value={editInstructors}
                   onChange={(e) => setEditInstructors(e.target.value)}
-                  placeholder="John Doe, Jane Smith"
+                  placeholder="Dr. Smith, TA Sarah"
                 />
+              </FormControl>
+
+              <FormControl>
+                <FormLabel fontSize="sm" mb={1.5}>
+                  Color
+                </FormLabel>
+                <HStack spacing={2} wrap="wrap">
+                  {COURSE_COLORS.map((c) => {
+                    const selected = editColor === c.id;
+                    return (
+                      <Box
+                        key={c.id}
+                        as="button"
+                        type="button"
+                        aria-label={c.name}
+                        title={c.name}
+                        w="28px"
+                        h="28px"
+                        borderRadius="full"
+                        bg={c.bg}
+                        border={`3px solid ${c.border}`}
+                        boxShadow={
+                          selected ? `0 0 0 2px ${BRAND.ink}` : "none"
+                        }
+                        transform={selected ? "scale(1.1)" : "scale(1)"}
+                        transition="all 0.12s ease"
+                        onClick={() => setEditColor(c.id)}
+                      />
+                    );
+                  })}
+                </HStack>
+                {!isAddingNew && (
+                  <Checkbox
+                    mt={2.5}
+                    size="sm"
+                    colorScheme="red"
+                    isChecked={applyColorToCourse}
+                    onChange={(e) => setApplyColorToCourse(e.target.checked)}
+                  >
+                    <Text fontSize="xs" color={BRAND.mutedInk}>
+                      Apply color to all meetings of this class
+                    </Text>
+                  </Checkbox>
+                )}
               </FormControl>
             </VStack>
           </ModalBody>
-          <ModalFooter>
-            <HStack spacing={3}>
-              <Button colorScheme="red" onClick={handleEventDelete}>
-                Delete
-              </Button>
-              <Button variant="ghost" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button colorScheme="blue" onClick={handleEventUpdate}>
-                Update
-              </Button>
-            </HStack>
-          </ModalFooter>
-        </ModalContent>
-      </Modal>
-      <Modal
-        isOpen={needsAdOpen}
-        onClose={() => setNeedsAdOpen(false)}
-        isCentered
-      >
-        <ModalOverlay />
-        <ModalContent>
-          <ModalHeader>Free limit reached</ModalHeader>
-          <ModalCloseButton />
-          <ModalBody>
-            <Text mb={3}>
-              You've used your free generations for today. Watch an ad to get
-              another generation.
-            </Text>
 
-            {usage && (
-              <Box mt={2} fontSize="sm" color="gray.600" textAlign="center">
-                Free left today: <b>{usage.remainingFree}</b> • Ad credits:{" "}
-                <b>{usage.adCredits}</b> • Daily used: <b>{usage.dailyCount}</b>
-                /{usage.limits.maxDailyUsage}
-              </Box>
-            )}
-          </ModalBody>
-          <ModalFooter>
-            <HStack>
-              <Button variant="ghost" onClick={() => setNeedsAdOpen(false)}>
-                Not now
-              </Button>
-              <Button
-                colorScheme="blue"
-                onClick={async () => {
-                  // MVP: pretend the user watched an ad
-                  await reportAdCompleted();
-                  const status = await fetchUsageStatus();
-                  setUsage(status);
-
-                  setNeedsAdOpen(false);
-
-                  // retry generation
-                  const retry = await generateSchedule(pendingPrompt);
-                  if (retry.ok) {
-                    setEvents(retry.events);
-                    fetchUsageStatus()
-                      .then(setUsage)
-                      .catch(() => {});
-                  }
-                }}
-              >
-                I watched the ad ✅
-              </Button>
-            </HStack>
+          <ModalFooter pt={3}>
+            <Stack
+              direction="row"
+              spacing={2}
+              width="100%"
+              justify={isAddingNew ? "flex-end" : "space-between"}
+            >
+              {!isAddingNew && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  color={BRAND.crimson}
+                  _hover={{ bg: "#FEECEC" }}
+                  onClick={handleEventDelete}
+                >
+                  Delete
+                </Button>
+              )}
+              <HStack spacing={2}>
+                <Button size="sm" variant="ghost" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  bg={BRAND.coral}
+                  color="white"
+                  _hover={{ bg: BRAND.coralHover }}
+                  onClick={handleEventSave}
+                >
+                  {isAddingNew ? "Add to Schedule" : "Save Changes"}
+                </Button>
+              </HStack>
+            </Stack>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   Box,
   VStack,
@@ -15,6 +15,7 @@ import {
   Badge,
 } from "@chakra-ui/react";
 import { api } from "../api";
+import { BRAND } from "../utils/colors";
 
 interface Comment {
   comment: string;
@@ -76,13 +77,13 @@ const CommentSection: React.FC = () => {
 
       if (response.data.success) {
         toast({
-          title: "Comment posted!",
+          title: "Feedback posted!",
           status: "success",
           duration: 2000,
           isClosable: true,
         });
         setNewComment("");
-        loadComments(); // Reload comments to show the new one
+        loadComments();
       }
     } catch (err: any) {
       const message = err.response?.data?.error || "Failed to post comment";
@@ -101,105 +102,123 @@ const CommentSection: React.FC = () => {
   return (
     <Box
       width="100%"
-      maxW="800px"
+      maxW="820px"
       mx="auto"
-      mt={8}
+      mt={6}
       p={4}
-      borderTop="1px solid"
-      borderColor="gray.200"
+      bg="white"
+      borderRadius="12px"
+      border={`1px solid ${BRAND.border}`}
     >
       <VStack spacing={4} align="stretch">
         <HStack justify="space-between" align="center">
-          <Text fontSize="lg" fontWeight="semibold">
-            💬 Leave feedback
+          <Text fontSize="sm" fontWeight="700" color={BRAND.ink}>
+            Feedback &amp; suggestions
           </Text>
-          <Button size="sm" variant="outline" onClick={handleLoadClick}>
-            {isOpen ? "Hide Comments" : "Load Comments"}
+          <Button
+            size="xs"
+            variant="outline"
+            borderColor={BRAND.border}
+            color={BRAND.ink}
+            _hover={{ bg: BRAND.blush }}
+            onClick={handleLoadClick}
+          >
+            {isOpen ? "Hide" : "Leave feedback"}
           </Button>
         </HStack>
 
         <Collapse in={isOpen} animateOpacity>
           <VStack spacing={4} align="stretch">
-            {/* Comment Input */}
             <Box
-              p={4}
-              borderRadius="md"
-              bg="gray.50"
-              border="1px solid"
-              borderColor="gray.200"
+              p={3}
+              borderRadius="8px"
+              bg="#FCF9FA"
+              border={`1px solid ${BRAND.border}`}
             >
-              <VStack spacing={3} align="stretch">
-                <Text fontSize="sm" fontWeight="medium">
-                  Share your feedback or experience:
-                </Text>
+              <VStack spacing={2.5} align="stretch">
                 <Textarea
-                  placeholder="Write your comment here... (max 300 characters)"
+                  placeholder="Found a bug or want a feature? Let us know... (max 300 chars)"
                   value={newComment}
                   onChange={(e) => setNewComment(e.target.value.slice(0, 300))}
                   maxLength={300}
                   size="sm"
+                  bg="white"
+                  borderColor={BRAND.border}
+                  _focus={{
+                    borderColor: BRAND.coral,
+                    boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  }}
                   resize="none"
                   rows={3}
                 />
                 <HStack justify="space-between">
-                  <Text fontSize="xs" color="gray.500">
-                    {newComment.length}/300 characters
+                  <Text fontSize="xs" color={BRAND.mutedInk}>
+                    {newComment.length}/300
                   </Text>
                   <Button
-                    size="sm"
-                    colorScheme="blue"
+                    size="xs"
+                    px={4}
+                    bg={BRAND.coral}
+                    color="white"
+                    _hover={{ bg: BRAND.coralHover }}
                     onClick={handleSubmit}
                     isLoading={submitting}
                     loadingText="Posting..."
                     isDisabled={!newComment.trim() || submitting}
                   >
-                    Post Comment
+                    Post
                   </Button>
                 </HStack>
               </VStack>
             </Box>
 
-            <Divider />
+            <Divider borderColor={BRAND.border} />
 
-            {/* Comments List */}
             {loading ? (
               <HStack justify="center" py={4}>
-                <Spinner size="md" />
-                <Text>Loading comments...</Text>
+                <Spinner size="sm" color={BRAND.coral} />
+                <Text fontSize="sm" color={BRAND.mutedInk}>
+                  Loading comments...
+                </Text>
               </HStack>
             ) : error ? (
-              <Alert status="error" borderRadius="md">
+              <Alert status="error" borderRadius="8px" fontSize="sm">
                 <AlertIcon />
                 {error}
               </Alert>
             ) : comments.length === 0 ? (
-              <Box textAlign="center" py={8} color="gray.500">
-                <Text>No comments yet. Be the first to share feedback!</Text>
+              <Box textAlign="center" py={4} color={BRAND.mutedInk}>
+                <Text fontSize="sm">
+                  No comments yet. Be the first to share feedback!
+                </Text>
               </Box>
             ) : (
-              <VStack spacing={3} align="stretch" maxH="400px" overflowY="auto">
+              <VStack spacing={2.5} align="stretch" maxH="340px" overflowY="auto">
                 {comments.map((comment, index) => (
                   <Box
                     key={index}
                     p={3}
-                    borderRadius="md"
-                    bg="white"
-                    border="1px solid"
-                    borderColor="gray.100"
-                    _hover={{ borderColor: "gray.300" }}
-                    transition="border-color 0.2s"
+                    borderRadius="8px"
+                    bg="#FCF9FA"
+                    border={`1px solid ${BRAND.border}`}
                   >
-                    <HStack justify="space-between" mb={2}>
+                    <HStack justify="space-between" mb={1.5}>
                       <HStack spacing={2}>
-                        <Badge colorScheme="blue" fontSize="xs">
+                        <Badge
+                          bg={BRAND.blush}
+                          color={BRAND.burgundy}
+                          fontSize="10px"
+                          borderRadius="full"
+                          px={2}
+                        >
                           {comment.user_id}
                         </Badge>
-                        <Text fontSize="xs" color="gray.500">
+                        <Text fontSize="xs" color={BRAND.mutedInk}>
                           {comment.timeAgo}
                         </Text>
                       </HStack>
                     </HStack>
-                    <Text fontSize="sm" color="gray.700">
+                    <Text fontSize="sm" color={BRAND.ink}>
                       {comment.comment}
                     </Text>
                   </Box>

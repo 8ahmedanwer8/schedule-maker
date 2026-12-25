@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api } from "../api"; // <-- use your interceptor axios client
-import { ensureSessionId } from "../session"; // <-- creates/stores session once
+import { api } from "../api";
+import { ensureSessionId } from "../session";
+import { assignCourseColorId } from "../utils/colors";
 
 export type CalendarEvent = {
   id: string;
@@ -9,6 +10,7 @@ export type CalendarEvent = {
   location: string;
   start: Date;
   end: Date;
+  color?: string;
 };
 
 export type UsageInfo = {
@@ -19,8 +21,8 @@ export type UsageInfo = {
 
 export type GenerateResult =
   | { ok: true; events: CalendarEvent[]; usage?: UsageInfo }
-  | { ok: false; needsAd: true; message?: string; usage?: UsageInfo }
-  | { ok: false; needsAd: false; message?: string };
+  | { ok: false; rateLimited: true; message?: string; usage?: UsageInfo }
+  | { ok: false; rateLimited: false; message?: string };
 
 const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -83,7 +85,7 @@ export default function useGenerateSchedule() {
   // Ensure session once on mount
   useEffect(() => {
     ensureSessionId().catch(() => {
-      // don't hard-fail UI; backend will fallback to IP id anyway
+      // don't hard-fail UI; backend falls back to IP
     });
   }, []);
 
@@ -94,21 +96,23 @@ export default function useGenerateSchedule() {
     try {
       const response = await api.post("/api/chat", { prompt });
 
-      // NEW SHAPE: { schedule: [...], usage: {...} }
       const schedule = response.data?.schedule ?? [];
       const usage = response.data?.usage as UsageInfo | undefined;
+      const titleToColor = new Map<string, string>();
 
       const events: CalendarEvent[] = schedule.map((item: any) => {
         const start = parseDayTime(String(item.start));
         const end = parseDayTime(String(item.end));
+        const title = String(item.title ?? "");
 
         return {
           id: uid(),
-          title: String(item.title ?? ""),
+          title,
           location: String(item.location ?? ""),
           instructors: normalizeInstructors(item.instructors),
           start,
           end,
+          color: assignCourseColorId(title, titleToColor),
         };
       });
 
@@ -116,25 +120,38 @@ export default function useGenerateSchedule() {
         (e) => !isNaN(e.start.getTime()) && !isNaN(e.end.getTime())
       );
 
+      if (filtered.length === 0) {
+        setError(
+          "We couldn't find any classes with days and times in that text. Try including days and hours (e.g., Mon/Wed 10:00 AM - 11:15 AM)."
+        );
+      }
+
       return { ok: true, events: filtered, usage };
     } catch (e: any) {
       const status = e?.response?.status;
       const data = e?.response?.data;
 
-      // Your backend sends 429 with requiresAd flag
-      if (status === 429 && data?.requiresAd) {
+      if (status === 429) {
+        const msg =
+          data?.message ??
+          "You've reached today's free AI generation limit. You can still add, edit, or export classes manually, or come back tomorrow!";
+        setError(msg);
         return {
           ok: false,
-          needsAd: true,
-          message: data?.message ?? "Please watch an ad to continue.",
+          rateLimited: true,
+          message: msg,
         };
       }
 
-      setError("Error generating schedule");
+      const fallbackMsg =
+        data?.message ??
+        data?.error ??
+        "Could not generate schedule right now. Please try again in a moment.";
+      setError(fallbackMsg);
       return {
         ok: false,
-        needsAd: false,
-        message: data?.message ?? "Error generating schedule",
+        rateLimited: false,
+        message: fallbackMsg,
       };
     } finally {
       setLoading(false);

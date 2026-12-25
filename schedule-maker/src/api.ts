@@ -1,9 +1,10 @@
-// api.ts
 import axios from "axios";
 import { getSessionId } from "./session";
 
+const API_URL = process.env.REACT_APP_API_URL ?? "";
+
 export const api = axios.create({
-  baseURL: "http://localhost:5000", // same origin, or set your backend URL
+  baseURL: API_URL,
 });
 
 api.interceptors.request.use((config) => {
