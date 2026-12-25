@@ -13,7 +13,9 @@
     "@types/uuid": "^10.0.0"
   },
   "scripts": {
-    "dev": "npx nodemon --config nodemon.json src/server.ts"
+    "dev": "npx nodemon --config nodemon.json src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "axios": "^1.7.5",

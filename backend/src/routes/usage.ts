@@ -1,8 +1,19 @@
-import express, { Request, Response } from "express";
+import express, { Request, Response, NextFunction } from "express";
 import { database } from "../database";
 import { v4 as uuidv4 } from "uuid";
 
 const router = express.Router();
+
+// Gate admin/internal endpoints behind ADMIN_API_KEY
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const configuredKey = process.env.ADMIN_API_KEY;
+  const providedKey = req.headers["x-admin-key"] as string | undefined;
+
+  if (!configuredKey || !providedKey || providedKey !== configuredKey) {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+  next();
+}
 
 // Helper function to get user identifier (same as in middleware)
 function getUserIdentifier(req: Request): string {
@@ -95,8 +106,8 @@ router.get("/status", async (req: Request, res: Response) => {
   }
 });
 
-// Record ad completion and grant credits
-router.post("/ad-completed", async (req: Request, res: Response) => {
+// Record ad completion and grant credits (parked/disabled until real verified ads)
+router.post("/ad-completed", requireAdmin, async (req: Request, res: Response) => {
   try {
     const identifier = getUserIdentifier(req);
     const { adNetwork, adId } = req.body;
@@ -133,8 +144,8 @@ router.post("/ad-completed", async (req: Request, res: Response) => {
   }
 });
 
-// Get usage statistics (for admin/debugging)
-router.get("/stats", async (req: Request, res: Response) => {
+// Get usage statistics (admin only)
+router.get("/stats", requireAdmin, async (req: Request, res: Response) => {
   try {
     const stats = await database.getUsageStats();
 
@@ -153,8 +164,8 @@ router.get("/stats", async (req: Request, res: Response) => {
   }
 });
 
-// Update app settings (for dynamic configuration)
-router.post("/settings", async (req: Request, res: Response) => {
+// Update app settings (admin only)
+router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
   try {
     const { key, value } = req.body;
 
@@ -199,8 +210,8 @@ router.post("/settings", async (req: Request, res: Response) => {
   }
 });
 
-// Reset user's daily count (for testing/admin purposes)
-router.post("/reset/:identifier?", async (req: Request, res: Response) => {
+// Reset user's daily count (admin only)
+router.post("/reset/:identifier?", requireAdmin, async (req: Request, res: Response) => {
   try {
     let identifier = req.params.identifier;
 

@@ -1,6 +1,7 @@
 import sqlite3 from "sqlite3";
 import { promisify } from "util";
 import path from "path";
+import fs from "fs";
 
 // Enable verbose mode for debugging
 const sqlite = sqlite3.verbose();
@@ -12,7 +13,9 @@ class Database {
   private allAsync: (sql: string, params?: any[]) => Promise<any[]>;
 
   constructor() {
-    const dbPath = path.join(__dirname, "../data/usage.db");
+    const dataDir = path.join(__dirname, "../data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    const dbPath = path.join(dataDir, "usage.db");
     this.db = new sqlite.Database(dbPath);
 
     // Promisify database methods
@@ -215,6 +218,31 @@ class Database {
 
   private async initialize() {
     try {
+      // Enable WAL mode + busy timeout for safe concurrent reads/writes
+      await this.runAsync("PRAGMA journal_mode = WAL");
+      await this.runAsync("PRAGMA synchronous = NORMAL");
+      await this.runAsync("PRAGMA busy_timeout = 5000");
+
+      // Create generations table to store prompts + parsed outputs for future evals/training
+      await this.runAsync(`
+        CREATE TABLE IF NOT EXISTS generations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          prompt TEXT NOT NULL,
+          model TEXT NOT NULL,
+          response_json TEXT,
+          event_count INTEGER DEFAULT 0,
+          latency_ms INTEGER DEFAULT 0,
+          status TEXT DEFAULT 'success',
+          error_message TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+
+      await this.runAsync(`
+        CREATE INDEX IF NOT EXISTS idx_generations_created_at
+        ON generations(created_at DESC)
+      `);
+
       // Create users_usage table
       await this.runAsync(`
         CREATE TABLE IF NOT EXISTS users_usage (
@@ -421,6 +449,9 @@ class Database {
 
   // Get app setting
   async getSetting(key: string): Promise<string> {
+    if (key === "daily_free_limit") {
+      return process.env.DAILY_FREE_LIMIT || "25";
+    }
     try {
       const result = await this.getAsync(
         "SELECT value FROM app_settings WHERE key = ?",
@@ -564,6 +595,39 @@ class Database {
     } catch (error) {
       console.error("Error getting usage stats:", error);
       return null;
+    }
+  }
+
+  // Log an AI schedule generation (parameterized to prevent SQL injection)
+  async logGeneration(entry: {
+    prompt: string;
+    model: string;
+    responseJson?: string | null;
+    eventCount?: number;
+    latencyMs?: number;
+    status: "success" | "error";
+    errorMessage?: string | null;
+  }): Promise<void> {
+    try {
+      await this.runAsync(
+        `
+        INSERT INTO generations (
+          prompt, model, response_json, event_count, latency_ms, status, error_message
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        `,
+        [
+          entry.prompt,
+          entry.model,
+          entry.responseJson ?? null,
+          entry.eventCount ?? 0,
+          entry.latencyMs ?? 0,
+          entry.status,
+          entry.errorMessage ?? null,
+        ]
+      );
+    } catch (error) {
+      console.error("Error logging generation:", error);
     }
   }
 
