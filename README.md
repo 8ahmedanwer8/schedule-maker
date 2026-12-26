@@ -5,7 +5,7 @@
 [![Inference](https://img.shields.io/badge/Gateway-OpenRouter-5A0001?style=flat-square)](https://openrouter.ai)
 [![Output](https://img.shields.io/badge/Extraction-Structured%20JSON-3B82F6?style=flat-square)](#architecture)
 [![Telemetry](https://img.shields.io/badge/Logging-SQLite%20WAL-0D9488?style=flat-square)](#architecture)
-[![Containerized](https://img.shields.io/badge/Infra-Docker%20%2B%20Nginx-2496ED?style=flat-square)](#quick-start-docker)
+[![Containerized](https://img.shields.io/badge/Infra-Docker%20%2B%20Nginx-2496ED?style=flat-square)](#architecture)
 
 **LLM-powered college schedule parser that turns unstructured university portal text into clean, exportable weekly timetables.**  
 100% free, single-page, no sign-up required — live at **[classnap.com](https://classnap.com)**.
@@ -38,26 +38,6 @@ flowchart LR
 - **Extraction Pipeline (`backend/`):** OpenRouter inference (`deepseek/deepseek-v4-flash`, non-reasoning mode for low-latency JSON extraction), resilient JSON parsing, same-slot meeting deduplication, and SQLite WAL telemetry.
 - **Client (`schedule-maker/`):** Interactive weekly grid with drag/resize, course color grouping, `localStorage` persistence, PNG capture, and RFC 5545 `.ics` export.
 - **Infrastructure:** Multi-stage Dockerfiles (`node:20-alpine` + `nginx:alpine`) orchestrated via Docker Compose.
-
-## Quick Start (Docker)
-
-1. **Create `backend/.env`:**
-   ```env
-   PORT=5000
-   USE_SAMPLE_RESPONSE=false
-   OPENROUTER_API_KEY=your_openrouter_key
-   OPENROUTER_MODEL=deepseek/deepseek-v4-flash
-   ENABLE_USAGE_LIMITS=false
-   ADMIN_API_KEY=your_secret_admin_key
-   ```
-   *(Set `USE_SAMPLE_RESPONSE=true` to run locally without an API key.)*
-
-2. **Build and run:**
-   ```bash
-   docker compose up -d --build
-   ```
-
-3. **Open:** `http://localhost:3000` (health check at `http://localhost:3000/api/health`).
 
 ## Next Steps (AI & Inference Roadmap)
 
