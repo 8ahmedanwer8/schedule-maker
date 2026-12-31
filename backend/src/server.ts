@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
+import rateLimit from "express-rate-limit";
 import dotenv from "dotenv";
 import OpenAI from "openai";
 import {
@@ -17,7 +18,10 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 5000;
 
-app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+const trustProxyHops = parseInt(process.env.TRUST_PROXY_HOPS || "2", 10);
+app.set("trust proxy", Number.isNaN(trustProxyHops) ? 2 : trustProxyHops);
 
 function isEnvTrue(value?: string): boolean {
   return ["1", "true", "yes", "on"].includes((value ?? "").toLowerCase());
@@ -40,7 +44,54 @@ const openRouter = openRouterApiKey
     })
   : null;
 
-const MAX_PROMPT_CHARS = 12000;
+const MAX_PROMPT_CHARS =
+  parseInt(process.env.MAX_PROMPT_CHARS || "10000", 10) || 10000;
+
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const defaultDevOrigins =
+  process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:3000", "http://127.0.0.1:3000"];
+
+const corsOriginSet = new Set([...allowedOrigins, ...defaultDevOrigins]);
+
+const chatRateLimiter = rateLimit({
+  windowMs:
+    parseInt(process.env.RATE_LIMIT_WINDOW_MS || "", 10) || 60 * 60 * 1000,
+  limit: parseInt(process.env.RATE_LIMIT_CHAT_MAX || "", 10) || 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error:
+      "Too many schedule generations from your IP. Please try again later.",
+  },
+});
+
+const commentRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: parseInt(process.env.RATE_LIMIT_COMMENTS_MAX || "", 10) || 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: "Too many comment requests. Please try again later.",
+  },
+});
+
+const apiRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === "/health",
+  message: {
+    error: "Too many requests. Please slow down.",
+  },
+});
 
 // Optional usage limiting (parked unless ENABLE_USAGE_LIMITS=true)
 const maybeUsageLimit = (req: Request, res: Response, next: NextFunction) => {
@@ -165,16 +216,25 @@ function mergeDuplicateMeetings(items: CleanedEvent[]): CleanedEvent[] {
 
 app.use(
   cors({
-    origin: true,
+    origin: (origin, callback) => {
+      // Allow same-origin / non-browser requests without an Origin header
+      if (!origin) return callback(null, true);
+      if (corsOriginSet.has(origin)) return callback(null, true);
+      return callback(null, false);
+    },
     credentials: true,
-    allowedHeaders: ["Content-Type", "x-session-id"],
+    allowedHeaders: ["Content-Type", "x-session-id", "x-admin-key"],
   })
 );
 app.use(express.json({ limit: "100kb" }));
+app.use("/api", apiRateLimiter);
 
 // Routes
 app.use("/api/usage", usageRoutes);
-app.use("/api/comments", commentRoutes);
+app.use("/api/comments", (req, res, next) => {
+  if (req.method === "POST") return commentRateLimiter(req, res, next);
+  return next();
+}, commentRoutes);
 
 // Health check endpoint
 app.get("/api/health", (req: Request, res: Response) => {
@@ -191,7 +251,11 @@ app.get("/api/health", (req: Request, res: Response) => {
 });
 
 // Parse natural-language or portal schedule text into structured weekly events
-app.post("/api/chat", maybeUsageLimit, async (req: Request, res: Response) => {
+app.post(
+  "/api/chat",
+  chatRateLimiter,
+  maybeUsageLimit,
+  async (req: Request, res: Response) => {
   const startedAt = Date.now();
   const { prompt } = req.body;
   const userInput =
@@ -222,7 +286,7 @@ app.post("/api/chat", maybeUsageLimit, async (req: Request, res: Response) => {
           {
             role: "system",
             content:
-              "You are a precise college schedule parser. Return strictly valid JSON matching the requested schema with no extra commentary.",
+              "You are a precise university schedule parser. Return strictly valid JSON matching the requested schema with no extra commentary.",
           },
           {
             role: "user",
@@ -311,8 +375,8 @@ app.post("/api/chat", maybeUsageLimit, async (req: Request, res: Response) => {
       providerStatus === 402 || providerStatus === 429;
 
     const userMessage = isQuotaOrRateLimit
-      ? "The server is taking a quick breather — please try again later! You can still add or edit classes manually."
-      : "Error generating schedule from AI provider. Please try again in a moment.";
+      ? "The server is taking a quick breather - please try again later! You can still add or edit classes manually."
+      : "Error generating schedule. Please try again in a moment.";
 
     res.status(isQuotaOrRateLimit ? 503 : 500).json({ error: userMessage });
 

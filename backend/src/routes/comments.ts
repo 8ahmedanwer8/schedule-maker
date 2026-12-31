@@ -36,11 +36,18 @@ router.get("/", async (req: Request, res: Response) => {
 
     const comments = await database.getComments(limit, offset);
 
-    // Format timestamps for frontend
-    const formattedComments = comments.map((comment) => ({
-      ...comment,
-      timeAgo: getTimeAgo(new Date(comment.created_at)),
-    }));
+    // Format timestamps for frontend (SQLite CURRENT_TIMESTAMP is UTC)
+    const formattedComments = comments.map((comment) => {
+      const iso =
+        typeof comment.created_at === "string" &&
+        !comment.created_at.endsWith("Z")
+          ? comment.created_at.replace(" ", "T") + "Z"
+          : comment.created_at;
+      return {
+        ...comment,
+        timeAgo: getTimeAgo(new Date(iso)),
+      };
+    });
 
     res.json({
       success: true,
@@ -58,11 +65,26 @@ router.get("/", async (req: Request, res: Response) => {
 // Post a new comment
 router.post("/", async (req: Request, res: Response) => {
   try {
-    const { comment } = req.body;
+    const { name, comment } = req.body;
     const identifier = getUserIdentifier(req);
 
+    // Validate name
+    if (typeof name !== "string" || name.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter your name",
+      });
+    }
+
+    if (name.trim().length > 40) {
+      return res.status(400).json({
+        success: false,
+        error: "Name must be under 40 characters",
+      });
+    }
+
     // Validate comment
-    if (!comment || comment.trim().length === 0) {
+    if (typeof comment !== "string" || comment.trim().length === 0) {
       return res.status(400).json({
         success: false,
         error: "Comment cannot be empty",
@@ -76,7 +98,7 @@ router.post("/", async (req: Request, res: Response) => {
       });
     }
 
-    const success = await database.addComment(identifier, comment);
+    const success = await database.addComment(identifier, name, comment);
 
     if (!success) {
       return res.status(429).json({

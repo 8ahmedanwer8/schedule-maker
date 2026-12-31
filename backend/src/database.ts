@@ -282,10 +282,19 @@ class Database {
       CREATE TABLE IF NOT EXISTS comments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         identifier TEXT NOT NULL,
+        author_name TEXT NOT NULL DEFAULT 'Anonymous',
         comment TEXT NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
+
+      // Safe migration for existing DBs created before author_name existed
+      const commentCols = await this.allAsync("PRAGMA table_info(comments)");
+      if (!commentCols.some((c: any) => c.name === "author_name")) {
+        await this.runAsync(
+          "ALTER TABLE comments ADD COLUMN author_name TEXT NOT NULL DEFAULT 'Anonymous'"
+        );
+      }
 
       // Create index for faster queries
       await this.runAsync(`
@@ -469,9 +478,9 @@ class Database {
       const comments = await this.allAsync(
         `
       SELECT 
+        author_name,
         comment,
-        created_at,
-        SUBSTR(identifier, 1, 8) as user_id
+        created_at
       FROM comments 
       ORDER BY created_at DESC 
       LIMIT ? OFFSET ?
@@ -502,12 +511,17 @@ class Database {
   }
 
   // Add a new comment
-  async addComment(identifier: string, comment: string): Promise<boolean> {
+  async addComment(
+    identifier: string,
+    authorName: string,
+    comment: string
+  ): Promise<boolean> {
     try {
-      // Sanitize and validate comment
+      // Sanitize and validate author name and comment
+      const cleanName = authorName.trim().slice(0, 40);
       const cleanComment = comment.trim().slice(0, 300);
 
-      if (!cleanComment) {
+      if (!cleanName || !cleanComment) {
         return false;
       }
 
@@ -530,10 +544,10 @@ class Database {
 
       await this.runAsync(
         `
-      INSERT INTO comments (identifier, comment) 
-      VALUES (?, ?)
+      INSERT INTO comments (identifier, author_name, comment) 
+      VALUES (?, ?, ?)
       `,
-        [identifier, cleanComment]
+        [identifier, cleanName, cleanComment]
       );
 
       return true;
