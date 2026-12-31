@@ -134,7 +134,8 @@ export default function useGenerateSchedule() {
       if (status === 429) {
         const msg =
           data?.message ??
-          "You've reached today's free AI generation limit. You can still add, edit, or export classes manually, or come back tomorrow!";
+          data?.error ??
+          "You've reached today's free generation limit. You can still add, edit, or export classes manually, or come back tomorrow!";
         setError(msg);
         return {
           ok: false,

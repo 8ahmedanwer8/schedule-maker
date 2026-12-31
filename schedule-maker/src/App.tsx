@@ -3,6 +3,7 @@ import HomePage from "./Homepage";
 import { ChakraProvider, extendTheme } from "@chakra-ui/react";
 import { Global } from "@emotion/react";
 import { BRAND } from "./utils/colors";
+import { ToastProvider } from "./components/ToastProvider";
 
 const theme = extendTheme({
   styles: {
@@ -108,9 +109,11 @@ function App() {
         }}
       />
 
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-      </Routes>
+      <ToastProvider>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+        </Routes>
+      </ToastProvider>
     </ChakraProvider>
   );
 }

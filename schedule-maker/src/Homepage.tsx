@@ -5,27 +5,16 @@ import {
   VStack,
   Button,
   Textarea,
-  Modal,
-  ModalOverlay,
-  ModalContent,
-  ModalHeader,
-  ModalFooter,
-  ModalBody,
-  ModalCloseButton,
   FormControl,
   FormLabel,
   Stack,
   useDisclosure,
   HStack,
-  Alert,
   chakra,
-  AlertIcon,
   Text,
   Select,
   Badge,
-  Collapse,
   Checkbox,
-  useToast,
   SimpleGrid,
   Flex,
 } from "@chakra-ui/react";
@@ -47,6 +36,9 @@ import {
 
 import CommentSection from "./components/CommentSection";
 import CampusRunLoader from "./components/CampusRunLoader";
+import CustomDialog from "./components/CustomDialog";
+import NoticeBanner from "./components/NoticeBanner";
+import { useAppToast } from "./components/ToastProvider";
 import {
   BRAND,
   COURSE_COLORS,
@@ -61,6 +53,7 @@ const localizer: DateLocalizer = momentLocalizer(moment);
 const DragAndDropCalendar = withDragAndDrop<CalendarEvent>(TypedCalendar);
 
 const STORAGE_KEY = "classnap_schedule_v1";
+const HIDE_ICS_GUIDE_KEY = "classnap_hide_ics_guide_v1";
 
 const DAYS_OF_WEEK = [
   { label: "Sun", full: "Sunday", index: 0 },
@@ -153,15 +146,13 @@ function loadSavedEvents(): CalendarEvent[] {
 }
 
 const HomePage: React.FC = () => {
-  const toast = useToast();
+  const toast = useAppToast();
   const scheduleRef = React.useRef<HTMLDivElement>(null);
+  const calendarCardRef = React.useRef<HTMLDivElement>(null);
 
   const [inputText, setInputText] = React.useState<string>("");
   const [events, setEvents] = React.useState<CalendarEvent[]>(() =>
     loadSavedEvents()
-  );
-  const [isPasteOpen, setIsPasteOpen] = React.useState<boolean>(
-    () => loadSavedEvents().length === 0
   );
   const { generateSchedule, loading, error, setError } = useGenerateSchedule();
   const [isDownloading, setIsDownloading] = React.useState(false);
@@ -186,6 +177,10 @@ const HomePage: React.FC = () => {
   const [applyColorToCourse, setApplyColorToCourse] = React.useState(true);
   const [modalError, setModalError] = React.useState<string | null>(null);
 
+  // .ics import help dialog state
+  const [icsGuideOpen, setIcsGuideOpen] = React.useState(false);
+  const [dontShowIcsGuide, setDontShowIcsGuide] = React.useState(false);
+
   // Persist schedule to localStorage
   React.useEffect(() => {
     try {
@@ -201,7 +196,12 @@ const HomePage: React.FC = () => {
     if (result.ok) {
       setEvents(result.events);
       if (result.events.length > 0) {
-        setIsPasteOpen(false);
+        requestAnimationFrame(() => {
+          calendarCardRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        });
       }
     }
   };
@@ -209,7 +209,6 @@ const HomePage: React.FC = () => {
   const handleClearSchedule = () => {
     setEvents([]);
     setInputText("");
-    setIsPasteOpen(true);
     setError(null);
   };
 
@@ -245,7 +244,6 @@ Wednesday 3:00 PM - 5:30 PM
 Lab Room B15
 Dr. Wilson, TA: Sarah`;
     setInputText(sampleText);
-    setIsPasteOpen(true);
   };
 
   const hasWeekendEvents = React.useMemo(() => {
@@ -403,14 +401,36 @@ Dr. Wilson, TA: Sarah`;
   const handleExportIcs = () => {
     if (events.length === 0) return;
     downloadScheduleIcs(events);
-    toast({
-      title: "Calendar file downloaded",
-      description:
-        "Import classnap-schedule.ics into Google Calendar, Apple Calendar, or Outlook.",
-      status: "success",
-      duration: 3500,
-      isClosable: true,
-    });
+
+    let hideGuide = false;
+    try {
+      hideGuide = localStorage.getItem(HIDE_ICS_GUIDE_KEY) === "true";
+    } catch {
+      // ignore storage errors
+    }
+
+    if (hideGuide) {
+      toast({
+        title: "Calendar file downloaded",
+        description: "classnap-schedule.ics is ready to import.",
+        status: "success",
+        duration: 3000,
+      });
+    } else {
+      setDontShowIcsGuide(false);
+      setIcsGuideOpen(true);
+    }
+  };
+
+  const handleCloseIcsGuide = () => {
+    if (dontShowIcsGuide) {
+      try {
+        localStorage.setItem(HIDE_ICS_GUIDE_KEY, "true");
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setIcsGuideOpen(false);
   };
 
   const eventPropGetter: EventPropGetter<CalendarEvent> = (event) => {
@@ -630,72 +650,8 @@ Dr. Wilson, TA: Sarah`;
               color={BRAND.mutedInk}
               display={{ base: "none", sm: "inline" }}
             >
-              Free weekly college schedule maker
+              University schedule maker
             </Text>
-          </HStack>
-
-          <HStack spacing={2} wrap="wrap">
-            <Button
-              size="sm"
-              bg={BRAND.ink}
-              color="white"
-              _hover={{ bg: BRAND.burgundy }}
-              onClick={handleAddNew}
-            >
-              + Add Class
-            </Button>
-
-            <Button
-              size="sm"
-              variant="outline"
-              borderColor={BRAND.border}
-              color={BRAND.ink}
-              bg="white"
-              _hover={{ bg: BRAND.blush }}
-              onClick={handleDownloadPng}
-              isDisabled={events.length === 0}
-              isLoading={isDownloading}
-              loadingText="Saving..."
-            >
-              Download PNG
-            </Button>
-
-            <Button
-              size="sm"
-              variant="outline"
-              borderColor={BRAND.border}
-              color={BRAND.ink}
-              bg="white"
-              _hover={{ bg: BRAND.blush }}
-              onClick={handleExportIcs}
-              isDisabled={events.length === 0}
-            >
-              Export .ics
-            </Button>
-
-            <Button
-              size="sm"
-              variant="ghost"
-              color={BRAND.mutedInk}
-              _hover={{ bg: BRAND.blush, color: BRAND.ink }}
-              onClick={() => window.print()}
-              isDisabled={events.length === 0}
-              display={{ base: "none", sm: "inline-flex" }}
-            >
-              Print
-            </Button>
-
-            {events.length > 0 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                color={BRAND.crimson}
-                _hover={{ bg: "#FEECEC" }}
-                onClick={handleClearSchedule}
-              >
-                Clear
-              </Button>
-            )}
           </HStack>
         </Flex>
       </Box>
@@ -715,104 +671,87 @@ Dr. Wilson, TA: Sarah`;
           <Flex
             justify="space-between"
             align="center"
-            mb={isPasteOpen ? 3 : 0}
+            mb={3}
             wrap="wrap"
             gap={2}
           >
             <HStack spacing={2}>
               <Text fontWeight="700" fontSize="sm" color={BRAND.ink}>
-                Paste your classes from your school portal
+                Autogenerate your schedule or create it manually below
               </Text>
             </HStack>
-
-            {events.length > 0 && (
-              <Button
-                size="xs"
-                variant="ghost"
-                color={BRAND.mutedInk}
-                onClick={() => setIsPasteOpen((v) => !v)}
-              >
-                {isPasteOpen ? "Hide input ▲" : "Paste new text ▼"}
-              </Button>
-            )}
           </Flex>
 
-          <Collapse in={isPasteOpen} animateOpacity>
-            <VStack spacing={3} align="stretch">
-              <Textarea
-                size="sm"
-                fontSize="sm"
-                placeholder="Paste messy course registration text here — e.g. 'CS 101 Mon/Wed/Fri 10:00 AM - 11:15 AM, Science Hall 204, Dr. Smith'"
-                bg="#FCF9FA"
-                borderColor={BRAND.border}
-                _focus={{
-                  borderColor: BRAND.coral,
-                  boxShadow: `0 0 0 1px ${BRAND.coral}`,
-                  bg: "white",
-                }}
-                borderRadius="8px"
-                rows={4}
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-              />
+          <VStack spacing={3} align="stretch">
+            <Textarea
+              size="sm"
+              fontSize="sm"
+              placeholder="Paste your raw schedule here as text"
+              bg="#FCF9FA"
+              borderColor={BRAND.border}
+              _focus={{
+                borderColor: BRAND.coral,
+                boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                bg: "white",
+              }}
+              borderRadius="8px"
+              rows={4}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+            />
 
-              {error && (
-                <Alert status="error" borderRadius="8px" fontSize="sm" py={2}>
-                  <AlertIcon />
-                  {error}
-                </Alert>
-              )}
+            {error && <NoticeBanner message={error} />}
 
-              <Flex
-                justify="space-between"
-                align={{ base: "stretch", sm: "center" }}
-                direction={{ base: "column", sm: "row" }}
-                gap={2}
-              >
-                <HStack spacing={2}>
+            <Flex
+              justify="space-between"
+              align={{ base: "stretch", sm: "center" }}
+              direction={{ base: "column", sm: "row" }}
+              gap={2}
+            >
+              <HStack spacing={2}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  color={BRAND.mutedInk}
+                  _hover={{ bg: BRAND.blush, color: BRAND.ink }}
+                  onClick={handleLoadSample}
+                >
+                  Load Sample
+                </Button>
+                {inputText && (
                   <Button
                     size="sm"
                     variant="ghost"
                     color={BRAND.mutedInk}
-                    _hover={{ bg: BRAND.blush, color: BRAND.ink }}
-                    onClick={handleLoadSample}
+                    onClick={() => setInputText("")}
                   >
-                    Load Sample
+                    Clear text
                   </Button>
-                  {inputText && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      color={BRAND.mutedInk}
-                      onClick={() => setInputText("")}
-                    >
-                      Clear text
-                    </Button>
-                  )}
-                </HStack>
+                )}
+              </HStack>
 
-                <Button
-                  onClick={handleGenerate}
-                  isLoading={loading}
-                  loadingText="Snapping schedule..."
-                  bg={BRAND.coral}
-                  color="white"
-                  _hover={{ bg: BRAND.coralHover }}
-                  _active={{ bg: BRAND.burgundy }}
-                  size="sm"
-                  px={6}
-                  fontWeight="700"
-                  isDisabled={!inputText.trim()}
-                >
-                  {events.length ? "Regenerate Schedule" : "Generate Schedule"}
-                </Button>
-              </Flex>
-            </VStack>
-          </Collapse>
+              <Button
+                onClick={handleGenerate}
+                isLoading={loading}
+                loadingText="Generating..."
+                bg={BRAND.coral}
+                color="white"
+                _hover={{ bg: BRAND.coralHover }}
+                _active={{ bg: BRAND.burgundy }}
+                size="sm"
+                px={6}
+                fontWeight="700"
+                isDisabled={!inputText.trim()}
+              >
+                Generate Schedule
+              </Button>
+            </Flex>
+          </VStack>
         </Box>
 
         {/* Calendar Card */}
         <Box
+          ref={calendarCardRef}
           position="relative"
           bg="white"
           border={`1px solid ${BRAND.border}`}
@@ -823,34 +762,99 @@ Dr. Wilson, TA: Sarah`;
           {loading && <CampusRunLoader />}
           <Flex
             justify="space-between"
-            align="center"
+            align={{ base: "flex-start", md: "center" }}
+            direction={{ base: "column", md: "row" }}
             mb={3}
-            wrap="wrap"
             gap={2}
             className="no-print"
           >
-            <HStack spacing={2}>
-              <Text fontWeight="700" fontSize="sm" color={BRAND.ink}>
-                Weekly Schedule
-              </Text>
+            <VStack align="flex-start" spacing={0.5}>
+              <HStack spacing={2}>
+                <Text fontWeight="700" fontSize="sm" color={BRAND.ink}>
+                  Weekly Schedule
+                </Text>
+                {events.length > 0 && (
+                  <Badge
+                    bg={BRAND.blush}
+                    color={BRAND.burgundy}
+                    borderRadius="full"
+                    px={2}
+                    fontSize="11px"
+                  >
+                    {events.length} {events.length === 1 ? "block" : "blocks"}
+                  </Badge>
+                )}
+              </HStack>
               {events.length > 0 && (
-                <Badge
-                  bg={BRAND.blush}
-                  color={BRAND.burgundy}
-                  borderRadius="full"
-                  px={2}
-                  fontSize="11px"
+                <Text fontSize="xs" color={BRAND.mutedInk}>
+                  Click, edit or drag stuff around
+                </Text>
+              )}
+            </VStack>
+
+            <HStack spacing={2} wrap="wrap">
+              <Button
+                size="sm"
+                bg={BRAND.ink}
+                color="white"
+                _hover={{ bg: BRAND.burgundy }}
+                onClick={handleAddNew}
+              >
+                + Add Class
+              </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                borderColor={BRAND.border}
+                color={BRAND.ink}
+                bg="white"
+                _hover={{ bg: BRAND.blush }}
+                onClick={handleDownloadPng}
+                isDisabled={events.length === 0}
+                isLoading={isDownloading}
+                loadingText="Saving..."
+              >
+                Download PNG
+              </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                borderColor={BRAND.border}
+                color={BRAND.ink}
+                bg="white"
+                _hover={{ bg: BRAND.blush }}
+                onClick={handleExportIcs}
+                isDisabled={events.length === 0}
+              >
+                Export .ics
+              </Button>
+
+              <Button
+                size="sm"
+                variant="ghost"
+                color={BRAND.mutedInk}
+                _hover={{ bg: BRAND.blush, color: BRAND.ink }}
+                onClick={() => window.print()}
+                isDisabled={events.length === 0}
+                display={{ base: "none", sm: "inline-flex" }}
+              >
+                Print
+              </Button>
+
+              {events.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  color={BRAND.crimson}
+                  _hover={{ bg: "#FEECEC" }}
+                  onClick={handleClearSchedule}
                 >
-                  {events.length} {events.length === 1 ? "block" : "blocks"}
-                </Badge>
+                  Clear
+                </Button>
               )}
             </HStack>
-
-            <Text fontSize="xs" color={BRAND.mutedInk}>
-              {events.length > 0
-                ? "Click any class to edit or recolor • Drag to move or resize"
-                : "Paste your classes above or click + Add Class to start"}
-            </Text>
           </Flex>
 
           <Box
@@ -912,223 +916,338 @@ Dr. Wilson, TA: Sarah`;
         </Box>
       </Box>
 
-      {/* Add / Edit Class Modal */}
-      <Modal isOpen={isOpen} onClose={onClose} isCentered size="md">
-        <ModalOverlay />
-        <ModalContent borderRadius="12px">
-          <ModalHeader color={BRAND.ink} pb={2}>
-            {isAddingNew ? "Add Class" : "Edit Class"}
-          </ModalHeader>
-          <ModalCloseButton />
-          <ModalBody>
-            <VStack spacing={3.5} align="stretch">
-              {modalError && (
-                <Alert status="error" borderRadius="8px" fontSize="sm" py={2}>
-                  <AlertIcon />
-                  {modalError}
-                </Alert>
-              )}
+      {/* Add / Edit Class Dialog */}
+      <CustomDialog
+        isOpen={isOpen}
+        onClose={onClose}
+        title={isAddingNew ? "Add Class" : "Edit Class"}
+        footer={
+          <Stack
+            direction="row"
+            spacing={2}
+            width="100%"
+            justify={isAddingNew ? "flex-end" : "space-between"}
+          >
+            {!isAddingNew && (
+              <Button
+                size="sm"
+                variant="ghost"
+                color={BRAND.crimson}
+                _hover={{ bg: "#FEECEC" }}
+                onClick={handleEventDelete}
+              >
+                Delete
+              </Button>
+            )}
+            <HStack spacing={2}>
+              <Button
+                size="sm"
+                variant="ghost"
+                color={BRAND.mutedInk}
+                _hover={{ bg: BRAND.blush, color: BRAND.ink }}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                bg={BRAND.coral}
+                color="white"
+                _hover={{ bg: BRAND.coralHover }}
+                _active={{ bg: BRAND.burgundy }}
+                onClick={handleEventSave}
+              >
+                {isAddingNew ? "Add to Schedule" : "Save Changes"}
+              </Button>
+            </HStack>
+          </Stack>
+        }
+      >
+        <VStack spacing={3.5} align="stretch">
+          {modalError && <NoticeBanner message={modalError} />}
 
-              <FormControl isRequired>
-                <FormLabel fontSize="sm" mb={1}>
-                  Class Title
-                </FormLabel>
-                <Input
-                  size="sm"
-                  borderRadius="8px"
-                  placeholder="e.g., CS 101 - Intro to CS"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                />
-              </FormControl>
+          <FormControl isRequired>
+            <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+              Class Title
+            </FormLabel>
+            <Input
+              size="sm"
+              borderRadius="8px"
+              bg="#FCF9FA"
+              borderColor={BRAND.border}
+              _focus={{
+                borderColor: BRAND.coral,
+                boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                bg: "white",
+              }}
+              placeholder="e.g., CS 101 - Intro to CS"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+            />
+          </FormControl>
 
-              {isAddingNew ? (
-                <FormControl isRequired>
-                  <FormLabel fontSize="sm" mb={1.5}>
-                    Days
-                  </FormLabel>
-                  <HStack spacing={1.5} wrap="wrap">
-                    {DAYS_OF_WEEK.map((d) => {
-                      const active = selectedDays.includes(d.full);
-                      return (
-                        <Button
-                          key={d.full}
-                          size="xs"
-                          px={2.5}
-                          py={3}
-                          borderRadius="6px"
-                          bg={active ? BRAND.coral : "#FCF9FA"}
-                          color={active ? "white" : BRAND.ink}
-                          border={`1px solid ${
-                            active ? BRAND.coral : BRAND.border
-                          }`}
-                          _hover={{
-                            bg: active ? BRAND.coralHover : BRAND.blush,
-                          }}
-                          onClick={() => toggleDaySelection(d.full)}
-                        >
-                          {d.label}
-                        </Button>
-                      );
-                    })}
-                  </HStack>
-                </FormControl>
-              ) : (
-                <FormControl>
-                  <FormLabel fontSize="sm" mb={1}>
-                    Day
-                  </FormLabel>
-                  <Select
-                    size="sm"
-                    borderRadius="8px"
-                    value={editDay}
-                    onChange={(e) => setEditDay(e.target.value)}
-                  >
-                    {DAYS_OF_WEEK.map((d) => (
-                      <option key={d.full} value={d.full}>
-                        {d.full}
-                      </option>
-                    ))}
-                  </Select>
-                </FormControl>
-              )}
-
-              <SimpleGrid columns={2} spacing={3}>
-                <FormControl isRequired>
-                  <FormLabel fontSize="sm" mb={1}>
-                    Start Time
-                  </FormLabel>
-                  <Input
-                    size="sm"
-                    borderRadius="8px"
-                    type="time"
-                    value={editStart}
-                    onChange={(e) => setEditStart(e.target.value)}
-                  />
-                </FormControl>
-
-                <FormControl isRequired>
-                  <FormLabel fontSize="sm" mb={1}>
-                    End Time
-                  </FormLabel>
-                  <Input
-                    size="sm"
-                    borderRadius="8px"
-                    type="time"
-                    value={editEnd}
-                    onChange={(e) => setEditEnd(e.target.value)}
-                  />
-                </FormControl>
-              </SimpleGrid>
-
-              <FormControl>
-                <FormLabel fontSize="sm" mb={1}>
-                  Location / Room
-                </FormLabel>
-                <Input
-                  size="sm"
-                  borderRadius="8px"
-                  placeholder="e.g., Science Building 204"
-                  value={editLocation}
-                  onChange={(e) => setEditLocation(e.target.value)}
-                />
-              </FormControl>
-
-              <FormControl>
-                <FormLabel fontSize="sm" mb={1}>
-                  Instructor(s)
-                </FormLabel>
-                <Input
-                  size="sm"
-                  borderRadius="8px"
-                  value={editInstructors}
-                  onChange={(e) => setEditInstructors(e.target.value)}
-                  placeholder="Dr. Smith, TA Sarah"
-                />
-              </FormControl>
-
-              <FormControl>
-                <FormLabel fontSize="sm" mb={1.5}>
-                  Color
-                </FormLabel>
-                <HStack spacing={2} wrap="wrap">
-                  {COURSE_COLORS.map((c) => {
-                    const selected = editColor === c.id;
-                    return (
-                      <Box
-                        key={c.id}
-                        as="button"
-                        type="button"
-                        aria-label={c.name}
-                        title={c.name}
-                        w="28px"
-                        h="28px"
-                        borderRadius="full"
-                        bg={c.bg}
-                        border={`3px solid ${c.border}`}
-                        boxShadow={
-                          selected ? `0 0 0 2px ${BRAND.ink}` : "none"
-                        }
-                        transform={selected ? "scale(1.1)" : "scale(1)"}
-                        transition="all 0.12s ease"
-                        onClick={() => setEditColor(c.id)}
-                      />
-                    );
-                  })}
-                </HStack>
-                {!isAddingNew && (
-                  <Checkbox
-                    mt={2.5}
-                    size="sm"
-                    colorScheme="red"
-                    isChecked={applyColorToCourse}
-                    onChange={(e) => setApplyColorToCourse(e.target.checked)}
-                  >
-                    <Text fontSize="xs" color={BRAND.mutedInk}>
-                      Apply color to all meetings of this class
-                    </Text>
-                  </Checkbox>
-                )}
-              </FormControl>
-            </VStack>
-          </ModalBody>
-
-          <ModalFooter pt={3}>
-            <Stack
-              direction="row"
-              spacing={2}
-              width="100%"
-              justify={isAddingNew ? "flex-end" : "space-between"}
-            >
-              {!isAddingNew && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  color={BRAND.crimson}
-                  _hover={{ bg: "#FEECEC" }}
-                  onClick={handleEventDelete}
-                >
-                  Delete
-                </Button>
-              )}
-              <HStack spacing={2}>
-                <Button size="sm" variant="ghost" onClick={onClose}>
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  bg={BRAND.coral}
-                  color="white"
-                  _hover={{ bg: BRAND.coralHover }}
-                  onClick={handleEventSave}
-                >
-                  {isAddingNew ? "Add to Schedule" : "Save Changes"}
-                </Button>
+          {isAddingNew ? (
+            <FormControl isRequired>
+              <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1.5}>
+                Days
+              </FormLabel>
+              <HStack spacing={1.5} wrap="wrap">
+                {DAYS_OF_WEEK.map((d) => {
+                  const active = selectedDays.includes(d.full);
+                  return (
+                    <Button
+                      key={d.full}
+                      size="xs"
+                      px={2.5}
+                      py={3}
+                      borderRadius="6px"
+                      bg={active ? BRAND.coral : "#FCF9FA"}
+                      color={active ? "white" : BRAND.ink}
+                      border={`1px solid ${
+                        active ? BRAND.coral : BRAND.border
+                      }`}
+                      _hover={{
+                        bg: active ? BRAND.coralHover : BRAND.blush,
+                      }}
+                      onClick={() => toggleDaySelection(d.full)}
+                    >
+                      {d.label}
+                    </Button>
+                  );
+                })}
               </HStack>
-            </Stack>
-          </ModalFooter>
-        </ModalContent>
-      </Modal>
+            </FormControl>
+          ) : (
+            <FormControl>
+              <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+                Day
+              </FormLabel>
+              <Select
+                size="sm"
+                borderRadius="8px"
+                bg="#FCF9FA"
+                borderColor={BRAND.border}
+                _focus={{
+                  borderColor: BRAND.coral,
+                  boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  bg: "white",
+                }}
+                value={editDay}
+                onChange={(e) => setEditDay(e.target.value)}
+              >
+                {DAYS_OF_WEEK.map((d) => (
+                  <option key={d.full} value={d.full}>
+                    {d.full}
+                  </option>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+
+          <SimpleGrid columns={2} spacing={3}>
+            <FormControl isRequired>
+              <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+                Start Time
+              </FormLabel>
+              <Input
+                size="sm"
+                borderRadius="8px"
+                bg="#FCF9FA"
+                borderColor={BRAND.border}
+                _focus={{
+                  borderColor: BRAND.coral,
+                  boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  bg: "white",
+                }}
+                type="time"
+                value={editStart}
+                onChange={(e) => setEditStart(e.target.value)}
+              />
+            </FormControl>
+
+            <FormControl isRequired>
+              <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+                End Time
+              </FormLabel>
+              <Input
+                size="sm"
+                borderRadius="8px"
+                bg="#FCF9FA"
+                borderColor={BRAND.border}
+                _focus={{
+                  borderColor: BRAND.coral,
+                  boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  bg: "white",
+                }}
+                type="time"
+                value={editEnd}
+                onChange={(e) => setEditEnd(e.target.value)}
+              />
+            </FormControl>
+          </SimpleGrid>
+
+          <FormControl>
+            <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+              Location / Room
+            </FormLabel>
+            <Input
+              size="sm"
+              borderRadius="8px"
+              bg="#FCF9FA"
+              borderColor={BRAND.border}
+              _focus={{
+                borderColor: BRAND.coral,
+                boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                bg: "white",
+              }}
+              placeholder="e.g., Science Building 204"
+              value={editLocation}
+              onChange={(e) => setEditLocation(e.target.value)}
+            />
+          </FormControl>
+
+          <FormControl>
+            <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1}>
+              Instructor(s)
+            </FormLabel>
+            <Input
+              size="sm"
+              borderRadius="8px"
+              bg="#FCF9FA"
+              borderColor={BRAND.border}
+              _focus={{
+                borderColor: BRAND.coral,
+                boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                bg: "white",
+              }}
+              value={editInstructors}
+              onChange={(e) => setEditInstructors(e.target.value)}
+              placeholder="Dr. Smith, TA Sarah"
+            />
+          </FormControl>
+
+          <FormControl>
+            <FormLabel fontSize="xs" fontWeight="600" color={BRAND.mutedInk} mb={1.5}>
+              Color
+            </FormLabel>
+            <HStack spacing={2} wrap="wrap">
+              {COURSE_COLORS.map((c) => {
+                const selected = editColor === c.id;
+                return (
+                  <Box
+                    key={c.id}
+                    as="button"
+                    type="button"
+                    aria-label={c.name}
+                    title={c.name}
+                    w="28px"
+                    h="28px"
+                    borderRadius="full"
+                    bg={c.bg}
+                    border={`3px solid ${c.border}`}
+                    boxShadow={
+                      selected ? `0 0 0 2px ${BRAND.ink}` : "none"
+                    }
+                    transform={selected ? "scale(1.1)" : "scale(1)"}
+                    transition="all 0.12s ease"
+                    onClick={() => setEditColor(c.id)}
+                  />
+                );
+              })}
+            </HStack>
+            {!isAddingNew && (
+              <Checkbox
+                mt={2.5}
+                size="sm"
+                colorScheme="red"
+                isChecked={applyColorToCourse}
+                onChange={(e) => setApplyColorToCourse(e.target.checked)}
+              >
+                <Text fontSize="xs" color={BRAND.mutedInk}>
+                  Apply color to all meetings of this class
+                </Text>
+              </Checkbox>
+            )}
+          </FormControl>
+        </VStack>
+      </CustomDialog>
+
+      {/* .ics Import Instructions Dialog */}
+      <CustomDialog
+        isOpen={icsGuideOpen}
+        onClose={handleCloseIcsGuide}
+        title="How to import classnap-schedule.ics"
+        maxW="480px"
+        footer={
+          <Flex align="center" justify="space-between" gap={3} wrap="wrap">
+            <Checkbox
+              size="sm"
+              colorScheme="red"
+              isChecked={dontShowIcsGuide}
+              onChange={(e) => setDontShowIcsGuide(e.target.checked)}
+            >
+              <Text fontSize="xs" color={BRAND.mutedInk}>
+                Don&apos;t show again
+              </Text>
+            </Checkbox>
+            <Button
+              size="sm"
+              px={5}
+              bg={BRAND.coral}
+              color="white"
+              _hover={{ bg: BRAND.coralHover }}
+              _active={{ bg: BRAND.burgundy }}
+              onClick={handleCloseIcsGuide}
+            >
+              Got it
+            </Button>
+          </Flex>
+        }
+      >
+        <VStack spacing={3.5} align="stretch" fontSize="sm" color={BRAND.ink}>
+          <Text fontSize="xs" color={BRAND.mutedInk}>
+            Your file has been downloaded.
+          </Text>
+
+          <Box
+            p={3}
+            borderRadius="10px"
+            bg="#FCF9FA"
+            border={`1px solid ${BRAND.border}`}
+          >
+            <Text fontWeight="700" fontSize="xs" mb={1.5} color={BRAND.ink}>
+              Google Calendar (Web)
+            </Text>
+            <VStack align="stretch" spacing={1} fontSize="xs" color={BRAND.mutedInk}>
+              <Text>1. Open calendar.google.com and click the gear icon (Settings).</Text>
+              <Text>2. In the left sidebar, click Import &amp; export.</Text>
+              <Text>3. Choose classnap-schedule.ics and click Import.</Text>
+              <Text color={BRAND.burgundy} pt={0.5}>
+                Tip: Create a separate &quot;Classes&quot; calendar first (Other calendars +) so you can recolor or delete the whole semester in one click.
+              </Text>
+            </VStack>
+          </Box>
+
+          <Box
+            p={3}
+            borderRadius="10px"
+            bg="#FCF9FA"
+            border={`1px solid ${BRAND.border}`}
+          >
+            <Text fontWeight="700" fontSize="xs" mb={1} color={BRAND.ink}>
+              Apple Calendar &amp; Outlook
+            </Text>
+            <VStack align="stretch" spacing={1} fontSize="xs" color={BRAND.mutedInk}>
+              <Text>
+                Apple Calendar: Double-click classnap-schedule.ics or open it directly on iPhone/Mac.
+              </Text>
+              <Text>
+                Outlook: Go to Add calendar &gt; Upload from file and pick classnap-schedule.ics.
+              </Text>
+            </VStack>
+          </Box>
+        </VStack>
+      </CustomDialog>
     </Box>
   );
 };

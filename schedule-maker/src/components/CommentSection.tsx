@@ -4,34 +4,35 @@ import {
   VStack,
   HStack,
   Text,
+  Input,
   Textarea,
   Button,
   Divider,
   Collapse,
-  Alert,
-  AlertIcon,
-  useToast,
   Spinner,
   Badge,
 } from "@chakra-ui/react";
 import { api } from "../api";
 import { BRAND } from "../utils/colors";
+import { useAppToast } from "./ToastProvider";
+import NoticeBanner from "./NoticeBanner";
 
 interface Comment {
+  author_name: string;
   comment: string;
   created_at: string;
-  user_id: string;
   timeAgo: string;
 }
 
 const CommentSection: React.FC = () => {
   const [comments, setComments] = useState<Comment[]>([]);
+  const [authorName, setAuthorName] = useState("");
   const [newComment, setNewComment] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const toast = useToast();
+  const toast = useAppToast();
 
   const loadComments = async () => {
     setLoading(true);
@@ -59,12 +60,20 @@ const CommentSection: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    if (!authorName.trim()) {
+      toast({
+        title: "Please enter your name",
+        status: "warning",
+        duration: 2000,
+      });
+      return;
+    }
+
     if (!newComment.trim()) {
       toast({
         title: "Comment cannot be empty",
         status: "warning",
         duration: 2000,
-        isClosable: true,
       });
       return;
     }
@@ -72,6 +81,7 @@ const CommentSection: React.FC = () => {
     setSubmitting(true);
     try {
       const response = await api.post("/api/comments", {
+        name: authorName.trim(),
         comment: newComment,
       });
 
@@ -80,7 +90,6 @@ const CommentSection: React.FC = () => {
           title: "Feedback posted!",
           status: "success",
           duration: 2000,
-          isClosable: true,
         });
         setNewComment("");
         loadComments();
@@ -92,7 +101,6 @@ const CommentSection: React.FC = () => {
         description: message,
         status: "error",
         duration: 3000,
-        isClosable: true,
       });
     } finally {
       setSubmitting(false);
@@ -136,8 +144,21 @@ const CommentSection: React.FC = () => {
               border={`1px solid ${BRAND.border}`}
             >
               <VStack spacing={2.5} align="stretch">
+                <Input
+                  placeholder="Your name"
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value.slice(0, 40))}
+                  maxLength={40}
+                  size="sm"
+                  bg="white"
+                  borderColor={BRAND.border}
+                  _focus={{
+                    borderColor: BRAND.coral,
+                    boxShadow: `0 0 0 1px ${BRAND.coral}`,
+                  }}
+                />
                 <Textarea
-                  placeholder="Found a bug or want a feature? Let us know... (max 300 chars)"
+                  placeholder="Say hello!"
                   value={newComment}
                   onChange={(e) => setNewComment(e.target.value.slice(0, 300))}
                   maxLength={300}
@@ -151,10 +172,7 @@ const CommentSection: React.FC = () => {
                   resize="none"
                   rows={3}
                 />
-                <HStack justify="space-between">
-                  <Text fontSize="xs" color={BRAND.mutedInk}>
-                    {newComment.length}/300
-                  </Text>
+                <HStack justify="flex-end">
                   <Button
                     size="xs"
                     px={4}
@@ -164,7 +182,7 @@ const CommentSection: React.FC = () => {
                     onClick={handleSubmit}
                     isLoading={submitting}
                     loadingText="Posting..."
-                    isDisabled={!newComment.trim() || submitting}
+                    isDisabled={!authorName.trim() || !newComment.trim() || submitting}
                   >
                     Post
                   </Button>
@@ -182,15 +200,10 @@ const CommentSection: React.FC = () => {
                 </Text>
               </HStack>
             ) : error ? (
-              <Alert status="error" borderRadius="8px" fontSize="sm">
-                <AlertIcon />
-                {error}
-              </Alert>
+              <NoticeBanner message={error} />
             ) : comments.length === 0 ? (
               <Box textAlign="center" py={4} color={BRAND.mutedInk}>
-                <Text fontSize="sm">
-                  No comments yet. Be the first to share feedback!
-                </Text>
+                <Text fontSize="sm">0 comments loaded</Text>
               </Box>
             ) : (
               <VStack spacing={2.5} align="stretch" maxH="340px" overflowY="auto">
@@ -211,7 +224,7 @@ const CommentSection: React.FC = () => {
                           borderRadius="full"
                           px={2}
                         >
-                          {comment.user_id}
+                          {comment.author_name || "Anonymous"}
                         </Badge>
                         <Text fontSize="xs" color={BRAND.mutedInk}>
                           {comment.timeAgo}

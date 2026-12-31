@@ -28,13 +28,7 @@ const progressSlide = keyframes`
   100% { transform: translateX(250%); }
 `;
 
-const MESSAGES = [
-  "Running to grab your classes...",
-  "Decoding your school portal...",
-  "Untangling lectures & labs...",
-  "Color-coding your week...",
-  "Almost there — don't be late!",
-];
+const LOADING_MESSAGE = "Go go go go go...";
 
 const CampusSilhouetteStrip: React.FC = () => (
   <Box display="flex" width="200%" height="100%" alignItems="flex-end">
@@ -78,15 +72,6 @@ const CampusSilhouetteStrip: React.FC = () => (
 );
 
 const CampusRunLoader: React.FC = () => {
-  const [msgIndex, setMsgIndex] = React.useState(0);
-
-  React.useEffect(() => {
-    const id = window.setInterval(() => {
-      setMsgIndex((i) => (i + 1) % MESSAGES.length);
-    }, 2200);
-    return () => window.clearInterval(id);
-  }, []);
-
   return (
     <Box
       position="absolute"
@@ -263,7 +248,7 @@ const CampusRunLoader: React.FC = () => {
             color={BRAND.ink}
             textAlign="center"
           >
-            {MESSAGES[msgIndex]}
+            {LOADING_MESSAGE}
           </Text>
           <Box
             width="100%"

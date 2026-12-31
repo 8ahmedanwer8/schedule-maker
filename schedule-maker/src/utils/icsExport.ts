@@ -34,7 +34,7 @@ const BYDAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
 /**
  * Generates an RFC 5545 .ics string for the given weekly schedule.
- * Events repeat weekly for 16 weeks (a standard college semester).
+ * Events repeat weekly for 16 weeks (a standard university semester).
  */
 export function buildScheduleIcs(
   events: CalendarEvent[],
