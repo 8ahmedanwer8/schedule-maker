@@ -1,15 +1,17 @@
+name: classnap-local
+
 services:
   backend:
     build: ./backend
     env_file: ./backend/.env
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
-      - ./backend/data:/app/data
+      - ./backend/data/local:/app/data
 
   frontend:
     build: ./schedule-maker
     depends_on:
       - backend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
