@@ -7,8 +7,8 @@
 [![Telemetry](https://img.shields.io/badge/Logging-SQLite%20WAL-0D9488?style=flat-square)](#architecture)
 [![Containerized](https://img.shields.io/badge/Infra-Docker%20%2B%20Nginx-2496ED?style=flat-square)](#architecture)
 
-**LLM-powered college schedule parser that turns unstructured university portal text into clean, exportable weekly timetables.**  
-100% free, single-page, no sign-up required — live at **[classnap.com](https://classnap.com)**.
+**LLM-powered university schedule parser that turns unstructured university portal text into clean, exportable weekly timetables.**  
+100% free, single-page, no sign-up required - live at **[classnap.com](https://classnap.com)**.
 
 ![Classnap Weekly Schedule UI](docs/screenshots/ui-preview.png)
 
